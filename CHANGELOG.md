@@ -81,7 +81,7 @@ All notable changes to this project are documented here. The format follows
   `batch` write the VBM of every matching spectrum into `summary_regions.csv`
   (`vbm_eV`, `vbm_err`, `vbm_window_spread_eV`, `vbm_band_maximum_eV`,
   `vbm_edge_eV`) with a figure per file; the app's VBM action uses such a region of
-  the recipe in use. `report` is now checked (`auger_max` or `vbm`). The file's PDF
+  the recipe in use. `report` is now checked (`auger_max`, `vbm` or `ups`). The file's PDF
   report (`--formats report`, *Export report*) gets a valence-band table on the
   summary page and a page per VBM (`export.plots.draw_vb_edge`). *Analysis > Save VBM
   figure…* in the app writes the figure (PNG, SVG or PDF).
@@ -90,6 +90,31 @@ All notable changes to this project are documented here. The format follows
   or area ratio and the tolerance within which the fit may choose it.
 - Documentation screenshots of linked components and of the valence-band maximum
   (`examples/make_screenshots.py`).
+- **UPS work function and ionization energy** (`automation/ups.py`): the
+  secondary-electron cutoff by linear extrapolation of the falling edge onto the
+  baseline beyond it (work function = h nu - cutoff, standard error, window spread,
+  inflection point alongside) and the valence edge of the same spectrum (ionization
+  energy = h nu - (cutoff - VBM)). Photon energy given, from the file, or He I
+  (noted); `fermi_level` references a biased sample's axis to a metal's Fermi edge
+  (binding or kinetic energy as read); coarse steps widen the cutoff window (noted).
+  `xps-autofit ups` (`--plot`, `--json`), *Analysis > UPS…* (Ctrl+Shift+U) and *Save
+  UPS figure…* in the app, `report: ups` recipe regions (`ups_photon_energy`,
+  `ups_fermi_level`) with `ups_*` columns in `summary_regions.csv`, a two-panel
+  figure per file and a UPS table and page in the PDF report. On synthetic spectra
+  the work function reads about a third of the resolution low (0.02 eV at 0.1 eV);
+  documented in `docs/algorithm.md` section 14. `synthesize_ups` makes such spectra.
+- **Band offsets by Kraut's method** (`automation/band_offset.py`): valence-band
+  offset `E_VBM(A) - E_VBM(B)` from the core levels and VBMs of two thick films and
+  both core levels at the interface, the conduction-band offset and the alignment
+  type (straddling, staggered, broken gap) with both band gaps, errors in quadrature.
+  Values are numbers (`932.40+-0.02`), components of fit project files
+  (`fit.json:Cu(I)`) or VBMs from `vbm --json` / `ups --json`. `xps-autofit
+  band-offset` (`--plot` band diagram, `--json`), *Analysis > Band offset (Kraut)…*
+  in the app (boxes list the session's fitted centres and VBMs) and *Save band
+  diagram…*; `export.plots.plot_band_alignment` draws the diagram.
+- The linear-extrapolation code behind the VBM is shared in `automation/edges.py`
+  (`fit_rising_edge`, mirrored for falling edges); VBM results are unchanged
+  (identical output on the synthetic set).
 
 ### Fixed
 - Model selection no longer drops a component count because its lowest chi-square

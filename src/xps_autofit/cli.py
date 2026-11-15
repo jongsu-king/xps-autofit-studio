@@ -265,6 +265,79 @@ def build_parser() -> argparse.ArgumentParser:
     )
     pvb.add_argument("--json", action="store_true", help="print the results as JSON")
 
+    pups = sub.add_parser(
+        "ups", help="UPS work function and ionization energy from the secondary-electron cutoff"
+    )
+    pups.add_argument("files", nargs="+")
+    pups.add_argument(
+        "--photon-energy",
+        type=float,
+        default=None,
+        help="photon energy (eV); default: the file's, else He I 21.218",
+    )
+    pups.add_argument(
+        "--fermi-level",
+        type=float,
+        default=0.0,
+        help="the Fermi edge on the axis as read: its binding energy (biased sample "
+        "referenced to a metal), or its kinetic energy for kinetic-energy spectra",
+    )
+    pups.add_argument(
+        "--range", nargs=2, type=float, default=None, metavar=("LO", "HI"), help="cutoff search"
+    )
+    pups.add_argument(
+        "--edge-window",
+        nargs=2,
+        type=float,
+        default=(0.2, 0.6),
+        metavar=("LOW", "HIGH"),
+        help="fractions of the fall from the secondary-electron maximum fitted as the edge",
+    )
+    pups.add_argument(
+        "--edge", nargs=2, type=float, default=None, metavar=("LO", "HI"), help="edge (eV)"
+    )
+    pups.add_argument(
+        "--baseline", nargs=2, type=float, default=None, metavar=("LO", "HI"), help="(eV)"
+    )
+    pups.add_argument(
+        "--valence-range",
+        nargs=2,
+        type=float,
+        default=None,
+        metavar=("LO", "HI"),
+        help="where to look for the valence-band edge (default: the first 40 %% of the way "
+        "to the cutoff)",
+    )
+    pups.add_argument(
+        "--no-valence", action="store_true", help="work function only (no valence edge, no IE)"
+    )
+    pups.add_argument(
+        "--plot", default=None, help="folder for a figure per spectrum (<file>_ups.png)"
+    )
+    pups.add_argument("--json", action="store_true", help="print the results as JSON")
+
+    pbo = sub.add_parser(
+        "band-offset",
+        help="heterojunction band offsets from core levels and VBMs (Kraut's method)",
+        description="Valence-band offset E_VBM(A) - E_VBM(B) = (C_A - V_A) - (C_B - V_B) - "
+        "(C_A,int - C_B,int) from the core level C and VBM V of thick films of A and B and "
+        "both core levels at the A/B interface.  Each value is a number (932.40, "
+        "932.40+-0.02), a project file of a fit with an optional component "
+        "(fit.json:Cu(I); the largest component otherwise) for core levels, or the JSON "
+        "of 'vbm --json' / 'ups --json' (FILE[:SPECTRUM]) for VBMs.",
+    )
+    for side in ("a", "b"):
+        pbo.add_argument(
+            f"--{side}-core", required=True, help=f"core level of thick {side.upper()}"
+        )
+        pbo.add_argument(f"--{side}-vbm", required=True, help=f"VBM of thick {side.upper()}")
+        pbo.add_argument(f"--{side}-gap", default=None, help=f"band gap of {side.upper()} (eV)")
+        pbo.add_argument(f"--{side}-name", default=side.upper())
+    pbo.add_argument("--interface-a-core", required=True, help="core level of A at the interface")
+    pbo.add_argument("--interface-b-core", required=True, help="core level of B at the interface")
+    pbo.add_argument("--plot", default=None, help="band diagram (.png, .svg or .pdf)")
+    pbo.add_argument("--json", action="store_true", help="print the result as JSON")
+
     pu = sub.add_parser("update-check", help="compare this version with the latest release")
     pu.add_argument("--json", action="store_true")
     pu.add_argument("--timeout", type=float, default=6.0)
@@ -686,6 +759,109 @@ def cmd_vbm(args: argparse.Namespace) -> int:
     return rc
 
 
+def cmd_ups(args: argparse.Namespace) -> int:
+    import json
+
+    from .automation.edges import EdgeError
+    from .automation.ups import HE_I_EV, find_ups
+
+    rc = 0
+    results = []
+    for f in args.files:
+        try:
+            spectra = read_spectra(f, photon_energy=args.photon_energy or HE_I_EV)
+        except Exception as exc:
+            print(f"{f}: cannot read ({exc})")
+            rc = 1
+            continue
+        for k, s in enumerate(spectra):
+            try:
+                res = find_ups(
+                    s,
+                    photon_energy=args.photon_energy,
+                    fermi_level=args.fermi_level,
+                    cutoff_range=tuple(args.range) if args.range else None,
+                    edge_window=tuple(args.edge_window),
+                    edge=tuple(args.edge) if args.edge else None,
+                    baseline=tuple(args.baseline) if args.baseline else None,
+                    valence=not args.no_valence,
+                    valence_range=tuple(args.valence_range) if args.valence_range else None,
+                )
+            except (EdgeError, ValueError) as exc:
+                print(f"{f} {s.name!r}: {exc}")
+                rc = 1
+                continue
+            data = {"file": str(f), **res.to_dict()}
+            if args.plot:
+                from .export.plots import plot_ups
+
+                out = Path(args.plot)
+                out.mkdir(parents=True, exist_ok=True)
+                suffix = f"_{k + 1}" if len(spectra) > 1 else ""
+                target = out / f"{Path(f).stem}{suffix}_ups.png"
+                plot_ups(res, target, title=s.name)
+                data["figure"] = str(target)
+            results.append(data)
+            if args.json:
+                continue
+            err = f" +/- {res.cutoff_err:.3f}" if res.cutoff_err is not None else ""
+            print(
+                f"{f} {s.name!r}: work function {res.work_function:.3f}{err} eV "
+                f"(h nu {res.photon_energy:.3f} eV, cutoff {res.cutoff:.3f} eV, "
+                f"inflection {res.inflection:.3f} eV)"
+            )
+            if res.valence is not None:
+                ie, ie_err = res.ionization_energy, res.ionization_energy_err
+                e2 = f" +/- {ie_err:.3f}" if ie_err is not None else ""
+                print(f"  VBM {res.valence.vbm:.3f} eV, ionization energy {ie:.3f}{e2} eV")
+            for n in res.notes:
+                print(f"  note: {n}")
+            if "figure" in data:
+                print(f"  figure: {data['figure']}")
+    if args.json:
+        print(json.dumps(results, indent=1))
+    return rc
+
+
+def cmd_band_offset(args: argparse.Namespace) -> int:
+    import json
+
+    from .automation.band_offset import BandOffsetError, kraut_offset
+
+    try:
+        res = kraut_offset(
+            args.a_core,
+            args.a_vbm,
+            args.b_core,
+            args.b_vbm,
+            args.interface_a_core,
+            args.interface_b_core,
+            a_gap=args.a_gap,
+            b_gap=args.b_gap,
+            a_name=args.a_name,
+            b_name=args.b_name,
+        )
+    except BandOffsetError as exc:
+        print(f"band offset: {exc}")
+        return 1
+    data = res.to_dict()
+    if args.plot:
+        from .export.plots import plot_band_alignment
+
+        target = Path(args.plot)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        plot_band_alignment(res, target)
+        data["figure"] = str(target)
+    if args.json:
+        print(json.dumps(data, indent=1))
+        return 0
+    for line in res.describe():
+        print(line)
+    if "figure" in data:
+        print(f"figure: {data['figure']}")
+    return 0
+
+
 def cmd_update_check(args: argparse.Namespace) -> int:
     import json
 
@@ -728,6 +904,10 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_identify(args)
     if args.command == "vbm":
         return cmd_vbm(args)
+    if args.command == "ups":
+        return cmd_ups(args)
+    if args.command == "band-offset":
+        return cmd_band_offset(args)
     if args.command == "update-check":
         return cmd_update_check(args)
     if args.command == "fit":

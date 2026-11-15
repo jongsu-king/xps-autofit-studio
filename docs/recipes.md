@@ -81,7 +81,20 @@ regions:
     fit: false
     report: vbm                # valence-band maximum by linear extrapolation
     vbm_edge_window: [0.2, 0.6] # fractions of the rise fitted as the leading edge
+  - name: UPS
+    range: [-2.0, 19.0]
+    fit: false
+    report: ups                # work function and ionization energy (He I UPS)
+    ups_photon_energy: 21.218  # default: the file's, else He I
+    ups_fermi_level: 0.0       # Fermi edge on the axis as read (biased samples)
 ```
+
+`report: ups` regions write `ups_work_function_eV`, `ups_work_function_err`,
+`ups_ionization_energy_eV`, `ups_ionization_energy_err`, `ups_cutoff_eV`,
+`ups_inflection_eV`, `ups_vbm_eV` and `ups_photon_energy_eV` to
+`summary_regions.csv`, a two-panel figure `<file>__<region>_ups.png` and, with
+`--formats report`, a UPS table and page in the file's PDF report;
+`vbm_edge_window` applies to the valence edge. See `docs/algorithm.md` section 14.
 
 `background: {type: auto}` fits every background in `shirley, tougaard, linear`,
 `mode: auto` both the static and the active form of Shirley and Tougaard, and

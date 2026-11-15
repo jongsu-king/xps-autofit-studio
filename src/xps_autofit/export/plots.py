@@ -27,6 +27,8 @@ from matplotlib.ticker import AutoMinorLocator  # noqa: E402
 from ..core.fitting import FitResult  # noqa: E402
 
 if TYPE_CHECKING:
+    from ..automation.band_offset import BandOffset
+    from ..automation.ups import UPSResult
     from ..automation.valence_band import VBEdge
     from ..core.spectrum import Spectrum
 
@@ -441,12 +443,60 @@ def draw_vb_edge(
 ) -> None:
     """Draw the valence-band figure into ``ax`` (used by :func:`plot_vb_edge` and the
     PDF report)."""
+    draw_edge(
+        fig,
+        ax,
+        spectrum,
+        edge.edge,
+        edge.baseline,
+        edge.vbm,
+        edge.vbm_err,
+        "VBM",
+        title,
+        style,
+    )
+
+
+def value_with_error(value: float, err: float | None) -> str:
+    """``4.38 ± 0.02``; three decimals when the error is below 0.01."""
+    if err is None:
+        return f"{value:.2f}"
+    if err < 0.01:
+        return f"{value:.3f} ± {err:.3f}"
+    return f"{value:.2f} ± {err:.2f}"
+
+
+def draw_edge(
+    fig: Figure,
+    ax: Any,
+    spectrum: Spectrum,
+    edge_line: Any,
+    base_line: Any,
+    x0: float,
+    err: float | None,
+    label: str,
+    title: str = "",
+    style: str = DEFAULT_FIGURE_STYLE,
+    *,
+    xlim: tuple[float, float] | None = None,
+    scale: float = 1.0,
+    edge_name: str = "Leading edge",
+    legend: bool = True,
+) -> None:
+    """Raw points, the edge and baseline lines (:class:`~xps_autofit.automation.edges.
+    Line`) drawn up to their intersection ``x0`` and a dashed marker labelled
+    ``label`` there; ``xlim`` (low, high binding energy) zooms in, ``scale`` sets how
+    far the lines run past ``x0`` (1 = 0.8 eV)."""
     _check_style(style)
     look = _ORIGIN if style == "origin" else _CLASSIC
     family = origin_font_family() if style == "origin" else None
     font: dict[str, Any] = {"fontfamily": family} if family else {}
     x = np.asarray(spectrum.energy, dtype=float)
     y = np.asarray(spectrum.intensity, dtype=float)
+    if xlim is not None:
+        keep = (x >= min(xlim)) & (x <= max(xlim))
+        if keep.sum() >= 2:
+            x, y = x[keep], y[keep]
     fig.patch.set_facecolor(look.surface)
     _style_axes(ax, style, look.surface)
     if family:
@@ -461,19 +511,26 @@ def draw_vb_edge(
         mew=0.6,
         label="Raw",
     )
-    lo = min(edge.baseline.lo, edge.vbm) - 0.3
-    hi = edge.edge.hi + 0.6
-    xb = np.linspace(min(edge.baseline.lo, lo), edge.vbm + 0.8, 50)
-    xe = np.linspace(edge.vbm - 0.1, hi, 50)
-    ax.plot(xb, edge.baseline(xb), color=SERIES[1], lw=1.3, label="Baseline")
-    ax.plot(xe, edge.edge(xe), color=SERIES[0], lw=1.3, label="Leading edge")
-    err = f" ± {edge.vbm_err:.2f}" if edge.vbm_err is not None else ""
-    ax.axvline(edge.vbm, color=look.text, lw=0.8, ls="--")
+    # +1: the edge lies at higher binding energy than x0 (valence band), -1: lower
+    side = 1.0 if 0.5 * (edge_line.lo + edge_line.hi) > x0 else -1.0
+    k = scale
+    if side > 0:
+        b_start = min(base_line.lo, x0) - 0.3 * k
+        e_end = edge_line.hi + 0.6 * k
+    else:
+        b_start = max(base_line.hi, x0) + 0.3 * k
+        e_end = edge_line.lo - 0.6 * k
+    xb = np.linspace(b_start, x0 + side * 0.8 * k, 50)
+    xe = np.linspace(x0 - side * 0.1 * k, e_end, 50)
+    ax.plot(xb, base_line(xb), color=SERIES[1], lw=1.3, label="Baseline")
+    ax.plot(xe, edge_line(xe), color=SERIES[0], lw=1.3, label=edge_name)
+    ax.axvline(x0, color=look.text, lw=0.8, ls="--")
     ax.annotate(
-        f"VBM {edge.vbm:.2f}{err} eV",
-        (edge.vbm, float(edge.baseline(edge.vbm))),
-        xytext=(8, 40),
+        f"{label} {value_with_error(x0, err)} eV",
+        (x0, float(base_line(x0))),
+        xytext=(8 * side, 40),
         textcoords="offset points",
+        ha="left" if side > 0 else "right",
         fontsize=8,
         color=look.text,
         arrowprops={"arrowstyle": "-", "color": look.text, "lw": 0.6},
@@ -488,13 +545,198 @@ def draw_vb_edge(
     if style == "origin":
         ax.xaxis.set_minor_locator(AutoMinorLocator())
         ax.yaxis.set_minor_locator(AutoMinorLocator())
-    legend_kwargs: dict[str, Any] = {"loc": "upper right"}
-    if style == "origin":
-        legend_kwargs.update(
-            frameon=True, edgecolor="black", fancybox=False, prop={"family": family, "size": 8}
-        )
-    else:
-        legend_kwargs.update(frameon=False, fontsize=8)
-    ax.legend(**legend_kwargs)
+    if legend:
+        legend_kwargs: dict[str, Any] = {"loc": "upper right" if side > 0 else "upper left"}
+        if style == "origin":
+            legend_kwargs.update(
+                frameon=True,
+                edgecolor="black",
+                fancybox=False,
+                prop={"family": family, "size": 8},
+            )
+        else:
+            legend_kwargs.update(frameon=False, fontsize=8)
+        ax.legend(**legend_kwargs)
     if title:
         ax.set_title(title, fontsize=10, color=look.text, loc="left", **font)
+
+
+def ups_windows(result: UPSResult) -> tuple[tuple[float, float], tuple[float, float] | None]:
+    """Binding-energy windows of the two UPS panels: the cutoff and the valence edge."""
+    spec = result.spectrum
+    assert spec is not None
+    lo, hi = spec.range
+    cut = (max(lo, min(result.se_maximum - 1.0, result.cutoff - 2.0)), hi)
+    vb = None
+    if result.valence is not None:
+        vb = (lo, min(hi, result.valence.vbm + 5.0))
+    return cut, vb
+
+
+def draw_ups(
+    fig: Figure,
+    ax_cut: Any,
+    ax_vb: Any,
+    result: UPSResult,
+    title: str = "",
+    style: str = DEFAULT_FIGURE_STYLE,
+) -> None:
+    """The secondary-electron cutoff (``ax_cut``) and the valence edge (``ax_vb``) of
+    :func:`xps_autofit.automation.ups.find_ups`."""
+    spec = result.spectrum
+    if spec is None:
+        raise ValueError("the UPS result carries no spectrum")
+    cut, vb = ups_windows(result)
+    draw_edge(
+        fig,
+        ax_cut,
+        spec,
+        result.edge,
+        result.baseline,
+        result.cutoff,
+        result.cutoff_err,
+        "cutoff",
+        f"{title + ': ' if title else ''}work function "
+        f"{value_with_error(result.work_function, result.cutoff_err)} eV",
+        style,
+        xlim=cut,
+        scale=0.4,
+        edge_name="Cutoff edge",
+    )
+    if result.valence is None:
+        ax_vb.axis("off")
+        ax_vb.text(0.5, 0.5, "no valence-band edge found", ha="center", transform=ax_vb.transAxes)
+        return
+    v = result.valence
+    ie = result.ionization_energy
+    assert ie is not None
+    ie_txt = value_with_error(ie, result.ionization_energy_err)
+    draw_edge(
+        fig,
+        ax_vb,
+        spec,
+        v.edge,
+        v.baseline,
+        v.vbm,
+        v.vbm_err,
+        "VBM",
+        f"ionization energy {ie_txt} eV",
+        style,
+        xlim=vb,
+    )
+
+
+def plot_ups(
+    result: UPSResult,
+    path: str | Path | None = None,
+    title: str = "",
+    dpi: int = 200,
+    style: str = DEFAULT_FIGURE_STYLE,
+) -> Figure:
+    """Two panels: the cutoff with its lines and the work function, the valence edge
+    with its lines and the ionization energy."""
+    _check_style(style)
+    look = _ORIGIN if style == "origin" else _CLASSIC
+    with plt.rc_context(_rc(style)):
+        fig, (ax_cut, ax_vb) = plt.subplots(1, 2, figsize=(9.6, 3.8))
+        draw_ups(fig, ax_cut, ax_vb, result, title, style)
+        fig.tight_layout()
+        if path is not None:
+            fig.savefig(path, dpi=dpi, bbox_inches="tight", facecolor=look.surface)
+            plt.close(fig)
+        return fig
+
+
+def plot_band_alignment(
+    offset: BandOffset,
+    path: str | Path | None = None,
+    title: str = "",
+    dpi: int = 200,
+    style: str = DEFAULT_FIGURE_STYLE,
+) -> Figure:
+    """Band diagram of a Kraut band offset: the valence (and, with both gaps,
+    conduction) band edges of A (left) and B (right) on one energy scale, zero at
+    the VBM of B, with the offsets marked at the interface."""
+    _check_style(style)
+    look = _ORIGIN if style == "origin" else _CLASSIC
+    family = origin_font_family() if style == "origin" else None
+    font: dict[str, Any] = {"fontfamily": family} if family else {}
+    dv = offset.valence_offset
+    va, vb = dv, 0.0
+    gaps = offset.a.gap is not None and offset.b.gap is not None
+    ca = va + offset.a.gap.value if gaps and offset.a.gap else None
+    cb = vb + offset.b.gap.value if gaps and offset.b.gap else None
+    top = max(v for v in (va, vb, ca, cb) if v is not None) + 0.8
+    bottom = min(va, vb) - 1.2
+    with plt.rc_context(_rc(style)):
+        fig, ax = plt.subplots(figsize=(4.8, 4.2))
+        fig.patch.set_facecolor(look.surface)
+        _style_axes(ax, style, look.surface)
+        if family:
+            ax.tick_params(labelfontfamily=family)
+        for x0, x1, v, c, name in (
+            (0.0, 1.0, va, ca, offset.a.name),
+            (1.0, 2.0, vb, cb, offset.b.name),
+        ):
+            ax.fill_between([x0, x1], bottom, v, color=SERIES[0], alpha=0.25, lw=0)
+            ax.plot([x0, x1], [v, v], color=SERIES[0], lw=1.6)
+            if c is not None:
+                ax.fill_between([x0, x1], c, top, color=SERIES[1], alpha=0.25, lw=0)
+                ax.plot([x0, x1], [c, c], color=SERIES[1], lw=1.6)
+                ax.text(
+                    0.5 * (x0 + x1),
+                    0.5 * (v + c),
+                    f"Eg {c - v:.2f} eV",
+                    ha="center",
+                    va="center",
+                    fontsize=8,
+                    color=look.text,
+                    **font,
+                )
+            ax.text(
+                0.5 * (x0 + x1),
+                top - 0.25,
+                name,
+                ha="center",
+                va="top",
+                fontsize=10,
+                color=look.text,
+                weight="bold",
+                **font,
+            )
+        ax.axvline(1.0, color=look.text, lw=0.6, ls=":")
+
+        def offset_arrow(y0: float, y1: float, text: str, dy: float) -> None:
+            ax.annotate(
+                "",
+                (1.0, y1),
+                (1.0, y0),
+                arrowprops={"arrowstyle": "<->", "lw": 0.8, "color": look.text},
+            )
+            ax.text(
+                1.05, 0.5 * (y0 + y1) + dy, text, fontsize=8, va="center", color=look.text, **font
+            )
+
+        offset_arrow(vb, va, f"ΔEv {dv:+.2f} ± {offset.valence_offset_err:.2f} eV", 0.0)
+        dc = offset.conduction_offset
+        if dc is not None and ca is not None and cb is not None:
+            err_c = offset.conduction_offset_err or 0.0
+            offset_arrow(cb, ca, f"ΔEc {dc:+.2f} ± {err_c:.2f} eV", 0.0)
+        ax.set_xlim(0.0, 2.0)
+        ax.set_ylim(bottom, top)
+        ax.set_xticks([])
+        ax.set_ylabel(
+            f"Energy relative to the VBM of {offset.b.name} (eV)",
+            fontsize=9,
+            color=look.text,
+            **font,
+        )
+        if style == "origin":
+            ax.yaxis.set_minor_locator(AutoMinorLocator())
+        label = title or (offset.alignment or "valence-band offset")
+        ax.set_title(label, fontsize=10, color=look.text, loc="left", **font)
+        fig.tight_layout()
+        if path is not None:
+            fig.savefig(path, dpi=dpi, bbox_inches="tight", facecolor=look.surface)
+            plt.close(fig)
+        return fig

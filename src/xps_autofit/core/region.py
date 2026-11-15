@@ -16,7 +16,7 @@ AUTO = "auto"
 AUTO_BACKGROUNDS = ("shirley", "tougaard", "linear")
 AUTO_SHAPES = ("voigt", "pseudo_voigt")
 OPTIMIZERS = ("leastsq", "global")
-REPORTS = (None, "auger_max", "vbm")
+REPORTS = (None, "auger_max", "vbm", "ups")
 """What a report-only region (``fit: false``) reports."""
 
 
@@ -149,10 +149,16 @@ class RegionSpec:
     report: str | None = None
     """``"auger_max"``: report the kinetic energy of the maximum (for Auger parameters);
     ``"vbm"``: report the valence-band maximum by linear extrapolation of the leading
-    edge (:func:`~xps_autofit.automation.valence_band.find_vb_edge`)."""
+    edge (:func:`~xps_autofit.automation.valence_band.find_vb_edge`); ``"ups"``: report
+    the work function from the secondary-electron cutoff and the ionization energy
+    (:func:`~xps_autofit.automation.ups.find_ups`)."""
     vbm_edge_window: tuple[float, float] = (0.2, 0.6)
-    """``report: vbm``: fractions of the rise to the first band maximum fitted as the
-    edge."""
+    """``report: vbm`` / ``ups``: fractions of the rise to the first band maximum fitted
+    as the valence edge."""
+    ups_photon_energy: float | None = None
+    """``report: ups``: photon energy (eV); default the file's, else He I."""
+    ups_fermi_level: float = 0.0
+    """``report: ups``: the Fermi edge on the axis as read (see ``find_ups``)."""
     auger_pair: str | None = None
     """Name of the photoelectron region whose main line pairs with this Auger line."""
     notes: str = ""
@@ -181,8 +187,10 @@ class RegionSpec:
             raise ValueError(f"loss must be one of {LOSSES}")
         if self.report not in REPORTS:
             raise ValueError(f"report must be one of {', '.join(r for r in REPORTS if r)}")
-        if self.report == "vbm" and self.fit:
-            raise ValueError(f"{self.name}: a 'report: vbm' region needs 'fit: false'")
+        if self.report in ("vbm", "ups") and self.fit:
+            raise ValueError(f"{self.name}: a 'report: {self.report}' region needs 'fit: false'")
+        if self.ups_photon_energy is not None and self.ups_photon_energy <= 0:
+            raise ValueError("ups_photon_energy must be positive")
         lo_f, hi_f = self.vbm_edge_window
         if not 0.0 <= lo_f < hi_f <= 1.0:
             raise ValueError("vbm_edge_window needs 0 <= low < high <= 1")
@@ -272,7 +280,19 @@ class RegionSpec:
             "require_assignment": self.require_assignment,
             "fit": self.fit,
             "report": self.report,
-            **({"vbm_edge_window": list(self.vbm_edge_window)} if self.report == "vbm" else {}),
+            **(
+                {"vbm_edge_window": list(self.vbm_edge_window)}
+                if self.report in ("vbm", "ups")
+                else {}
+            ),
+            **(
+                {
+                    "ups_photon_energy": self.ups_photon_energy,
+                    "ups_fermi_level": self.ups_fermi_level,
+                }
+                if self.report == "ups"
+                else {}
+            ),
             "auger_pair": self.auger_pair,
             "notes": self.notes,
         }
@@ -329,6 +349,10 @@ class RegionSpec:
                 if d.get("vbm_edge_window")
                 else (0.2, 0.6)
             ),
+            ups_photon_energy=(
+                float(d["ups_photon_energy"]) if d.get("ups_photon_energy") is not None else None
+            ),
+            ups_fermi_level=float(d.get("ups_fermi_level") or 0.0),
             auger_pair=d.get("auger_pair"),
             notes=str(d.get("notes", "")),
         )

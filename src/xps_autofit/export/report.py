@@ -32,11 +32,14 @@ from .plots import (  # noqa: E402
     _check_style,
     _rc,
     draw_fit,
+    draw_ups,
     draw_vb_edge,
     origin_font_family,
+    value_with_error,
 )
 
 if TYPE_CHECKING:
+    from ..automation.ups import UPSResult
     from ..automation.valence_band import VBEdge
     from ..core.spectrum import Spectrum
 
@@ -67,6 +70,33 @@ class ReportVB:
     spectrum: Spectrum
     edge: VBEdge
     spectrum_name: str = ""
+
+
+@dataclass
+class ReportUPS:
+    """One UPS reading of the sample (``report: ups`` or the app's action)."""
+
+    name: str
+    result: UPSResult
+    spectrum_name: str = ""
+
+
+def ups_rows(readings: Sequence[ReportUPS]) -> list[list[str]]:
+    rows = []
+    for u in readings:
+        r = u.result
+        ie = r.ionization_energy
+        rows.append(
+            [
+                u.name,
+                value_with_error(r.work_function, r.cutoff_err),
+                "-" if ie is None else value_with_error(ie, r.ionization_energy_err),
+                f"{r.cutoff:.3f}",
+                "-" if r.valence is None else f"{r.valence.vbm:.3f}",
+                f"{r.photon_energy:.3f}",
+            ]
+        )
+    return rows
 
 
 def vb_rows(bands: Sequence[ReportVB]) -> list[list[str]]:
@@ -185,9 +215,10 @@ def write_report(
     recipe: str = "",
     style: str = DEFAULT_FIGURE_STYLE,
     valence_bands: Sequence[ReportVB] = (),
+    ups: Sequence[ReportUPS] = (),
 ) -> Path:
-    """Write the PDF and return its path: one summary page, one page per fitted region
-    and one per valence-band maximum."""
+    """Write the PDF and return its path: one summary page, one page per fitted region,
+    one per valence-band maximum and one per UPS reading."""
     _check_style(style)
     p = Path(path)
     family = origin_font_family() if style == "origin" else None
@@ -246,6 +277,27 @@ def write_report(
                 0.07,
                 y3 - 0.03 - h3,
                 "Linear extrapolation of the leading edge onto the baseline.",
+                fontsize=7,
+                **font,
+            )
+            y2, h2 = y3 + 0.03, h3 + 0.05
+        if ups:
+            y4 = y2 - 0.013 - h2 - 0.09
+            fig.text(0.07, y4, "UPS", fontsize=11, weight="bold", **font)
+            urows = ups_rows(ups)
+            h4 = _table_height(len(urows))
+            ax = fig.add_axes((0.07, y4 - 0.013 - h4, 0.86, h4))
+            _table(
+                ax,
+                ["Region", "Work function (eV)", "Ionization energy (eV)", "Cutoff", "VBM", "h nu"],
+                urows,
+                font,
+            )
+            fig.text(
+                0.07,
+                y4 - 0.03 - h4,
+                "Work function = h nu - secondary-electron cutoff; ionization energy = h nu - "
+                "(cutoff - VBM); binding energies referenced to the Fermi level.",
                 fontsize=7,
                 **font,
             )
@@ -319,6 +371,33 @@ def write_report(
                 *notes,
             ]
             fig.text(0.12, 0.45, "\n".join(lines), fontsize=8, va="top", **font)
+            pdf.savefig(fig)
+            plt.close(fig)
+        # ---- one page per UPS reading
+        for u in ups:
+            fig = plt.figure(figsize=A4)
+            ax_cut = fig.add_axes((0.1, 0.6, 0.38, 0.32))
+            ax_vb = fig.add_axes((0.57, 0.6, 0.38, 0.32))
+            draw_ups(fig, ax_cut, ax_vb, u.result, "", style)
+            ur = u.result
+            fig.text(
+                0.1, 0.95, _page_title(u.spectrum_name, u.name), fontsize=12, weight="bold", **font
+            )
+            lines = [
+                f"Work function {value_with_error(ur.work_function, ur.cutoff_err)} eV "
+                f"(h nu {ur.photon_energy:.3f} eV, cutoff {ur.cutoff:.3f} eV, inflection "
+                f"{ur.inflection:.3f} eV, Fermi level on the axis as read {ur.fermi_level:.3f} eV)",
+                f"Cutoff edge {ur.edge.lo:.2f}-{ur.edge.hi:.2f} eV ({ur.edge.n} points), baseline "
+                f"{ur.baseline.lo:.2f}-{ur.baseline.hi:.2f} eV ({ur.baseline.n} points)",
+            ]
+            if ur.valence is not None and ur.ionization_energy is not None:
+                lines.append(
+                    f"VBM {value_with_error(ur.valence.vbm, ur.valence.vbm_err)} eV, ionization "
+                    f"energy {value_with_error(ur.ionization_energy, ur.ionization_energy_err)} eV"
+                )
+            lines += [n for n in ur.notes if n]
+            text = "\n".join(textwrap.fill(line, 110) for line in lines)
+            fig.text(0.1, 0.53, text, fontsize=8, va="top", **font)
             pdf.savefig(fig)
             plt.close(fig)
         info = pdf.infodict()

@@ -231,3 +231,74 @@ def test_valence_band_edge_in_the_app(window, app, tmp_path):
     # removing the spectrum forgets its edge
     window.remove_current_spectrum()
     assert keys[0] not in window.vb_edges
+
+
+def test_ups_and_band_offset_in_the_app(window, app, data_dir, tmp_path):
+    from xps_autofit.automation.band_offset import Value
+    from xps_autofit.gui.dialogs import BandOffsetDialog, UPSDialog
+    from xps_autofit.synthetic import synthesize_ups
+
+    spec, truth = synthesize_ups(work_function=4.5, vbm=0.9, seed=3)
+    path = tmp_path / "film_ups.csv"
+    rows = [f"{a:.3f},{int(b)}" for a, b in zip(spec.energy, spec.intensity)]
+    path.write_text("Binding Energy (eV),Counts\n" + "\n".join(rows) + "\n", encoding="utf-8")
+    assert window.ups_analysis() is None and window.ups_dialog() is None  # nothing selected
+    keys = window.load_files([str(path)])
+    window.select_key(keys[0])
+    dlg = window.ups_dialog()
+    assert isinstance(dlg, UPSDialog)
+    assert dlg.values() == {"photon_energy": 21.218, "fermi_level": 0.0, "valence": True}
+    dlg.set_photon_energy(40.814)
+    assert dlg.source.currentIndex() == 1 and not dlg.hv.isEnabled()
+    dlg.set_photon_energy(10.2)
+    assert dlg.hv.isEnabled() and dlg.values()["photon_energy"] == 10.2
+    figure = tmp_path / "film_ups.png"
+    res = window.ups_analysis(**{**UPSDialog(None, 0.0).values(), "figure": figure})
+    app.processEvents()
+    assert res is not None and abs(res.work_function - 4.5) < 0.05
+    assert res.valence is not None and keys[0] not in window.vb_edges
+    assert figure.stat().st_size > 10_000
+    log = window.log_panel.toPlainText()
+    assert f"work function {res.work_function:.3f}" in log and "ionization energy" in log
+    names = [item.name() for item in window.plot.main.listDataItems()]
+    assert names[:3] == ["Raw", "Baseline", "Cutoff edge"] and len(names) == 5
+    assert window.save_ups_figure(tmp_path / "ups_fig.svg").read_text().startswith("<?xml")
+    assert window.act_ups.shortcut().toString() == "Ctrl+Shift+U"
+    pdf = window.export_report(tmp_path / "ups_report.pdf")  # summary + one UPS page
+    raw = pdf.read_bytes()
+    assert raw.count(b"/Type /Page") - raw.count(b"/Type /Pages") == 2
+    menu = window.menuBar().actions()[2].menu().actions()
+    for act in (window.act_ups, window.act_ups_figure, window.act_band_offset):
+        assert act in menu
+    # band offset: core levels from a fit, the VBM from the UPS reading
+    assert window.save_band_diagram(tmp_path / "none.png") is None
+    _fitted(window, app, data_dir, "cu2o_Cu2p3.txt", "cu2o")
+    cores = window.core_level_choices()
+    assert cores and all(isinstance(v, Value) for _t, v in cores)
+    vbms = window.vbm_choices()
+    assert [v.value for _t, v in vbms] == [res.valence.vbm]
+    dlg = window.band_offset_dialog()
+    assert isinstance(dlg, BandOffsetDialog)
+    assert dlg.boxes["a_core"].count() == len(cores)
+    text, core = cores[0]
+    dlg.set_value("a_core", text)
+    interface_a = round(core.value + 0.2, 3)
+    dlg.set_value("interface_a", f"{interface_a:.3f}+-0.01")
+    dlg.set_value("a_vbm", vbms[0][0])
+    dlg.set_value("b_core", "1021.90+-0.02")
+    dlg.set_value("b_vbm", "2.90+-0.03")
+    dlg.set_value("interface_b", "1021.70")
+    dlg.a_gap.setText("2.1")
+    dlg.b_gap.setText("3.3")
+    dlg.a_name.setText("Cu2O")
+    values = dlg.values()
+    assert values["a_core"] == core and values["b_core"] == "1021.90+-0.02"
+    offset = window.band_offset(**values)
+    assert offset is not None
+    expected = (core.value - res.valence.vbm) - (1021.90 - 2.90) - (interface_a - 1021.70)
+    assert offset.valence_offset == pytest.approx(expected)
+    assert offset.a.name == "Cu2O" and offset.b.name == "B"
+    assert "valence-band offset" in window.log_panel.toPlainText()
+    assert window.save_band_diagram(tmp_path / "band.svg").read_text().startswith("<?xml")
+    assert window.band_offset(**{**values, "b_vbm": "high"}) is None
+    assert "neither a number nor a file" in window.log_panel.toPlainText()

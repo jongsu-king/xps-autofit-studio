@@ -375,31 +375,99 @@ class SpectrumPlot(QWidget):
         self._view_x = None
         self._spectrum = spectrum
         self._draw_raw(spectrum.energy, spectrum.intensity)
-        xb = np.linspace(min(edge.baseline.lo, edge.vbm - 0.5), edge.vbm + 0.8, 60)
-        xe = np.linspace(edge.vbm - 0.1, edge.edge.hi + 0.6, 60)
-        self.main.plot(
-            xb, edge.baseline(xb), pen=pg.mkPen(self._series_color(1), width=2), name="Baseline"
-        )
-        self.main.plot(
-            xe, edge.edge(xe), pen=pg.mkPen(self._series_color(0), width=2), name="Leading edge"
-        )
-        marker = pg.InfiniteLine(
-            pos=edge.vbm,
-            angle=90,
-            movable=False,
-            pen=pg.mkPen(self._eff.text, width=1, style=Qt.PenStyle.DashLine),
-            label=f"VBM {edge.vbm:.2f} eV",  # the error is in the log and the status bar
-            labelOpts={
-                "position": 0.5,
-                "color": self._eff.text,
-                "fill": _qcolor(self._eff.label_fill),
-                "anchors": [(0, 0.5), (1, 0.5)],
-            },
-        )
-        self.main.addItem(marker, ignoreBounds=True)
+        # the error is in the log and the status bar
+        self._edge_overlay(edge.edge, edge.baseline, edge.vbm, f"VBM {edge.vbm:.2f} eV")
         self.set_title(title)
         self._set_label("main", "left", f"Intensity ({spectrum.intensity_unit})")
         self._fit_view(spectrum.energy)
+
+    def show_ups(self, result: Any, title: str = "") -> None:
+        """A UPS spectrum on its Fermi-referenced axis with the cutoff lines and, when
+        found, the valence-edge lines of a :class:`~xps_autofit.automation.ups.UPSResult`."""
+        self._last = ("show_ups", (result, title), {})
+        spectrum = result.spectrum
+        self._reset()
+        self._view_x = None
+        self._spectrum = spectrum
+        self._draw_raw(spectrum.energy, spectrum.intensity)
+        self._edge_overlay(
+            result.edge,
+            result.baseline,
+            result.cutoff,
+            f"cutoff {result.cutoff:.2f} eV",
+            scale=0.4,
+            edge_name="Cutoff edge",
+            anchor_x=0.0,
+        )
+        v = result.valence
+        if v is not None:
+            self._edge_overlay(
+                v.edge, v.baseline, v.vbm, f"VBM {v.vbm:.2f} eV", legend=False, position=0.7
+            )
+        self.set_title(title)
+        self._set_label("main", "left", f"Intensity ({spectrum.intensity_unit})")
+        self._fit_view(spectrum.energy)
+
+    def _edge_overlay(
+        self,
+        edge_line: Any,
+        base_line: Any,
+        x0: float,
+        label: str,
+        scale: float = 1.0,
+        edge_name: str = "Leading edge",
+        legend: bool = True,
+        position: float = 0.5,
+        anchor_x: float | None = None,
+    ) -> None:
+        """Baseline and edge lines drawn up to their intersection ``x0`` (as in
+        :func:`xps_autofit.export.plots.draw_edge`) and a labelled marker there;
+        ``anchor_x`` 0 keeps the label right of the marker (1: left) on the inverted
+        binding-energy axis."""
+        side = 1.0 if 0.5 * (edge_line.lo + edge_line.hi) > x0 else -1.0
+        k = scale
+        if side > 0:
+            b_start, e_end = min(base_line.lo, x0 - 0.5 * k), edge_line.hi + 0.6 * k
+        else:
+            b_start, e_end = max(base_line.hi, x0 + 0.5 * k), edge_line.lo - 0.6 * k
+        xb = np.linspace(b_start, x0 + side * 0.8 * k, 60)
+        xe = np.linspace(x0 - side * 0.1 * k, e_end, 60)
+        if self._spectrum is not None:
+            # a steep edge line would stretch the view far above the data
+            y = np.asarray(self._spectrum.intensity, dtype=float)
+            pad = 0.05 * float(np.ptp(y))
+            ye = np.asarray(edge_line(xe))
+            inside = (ye >= y.min() - pad) & (ye <= y.max() + pad)
+            if inside.sum() >= 2:
+                xe = xe[inside]
+        self.main.plot(
+            xb,
+            base_line(xb),
+            pen=pg.mkPen(self._series_color(1), width=2),
+            name="Baseline" if legend else None,
+        )
+        self.main.plot(
+            xe,
+            edge_line(xe),
+            pen=pg.mkPen(self._series_color(0), width=2),
+            name=edge_name if legend else None,
+        )
+        marker = pg.InfiniteLine(
+            pos=x0,
+            angle=90,
+            movable=False,
+            pen=pg.mkPen(self._eff.text, width=1, style=Qt.PenStyle.DashLine),
+            label=label,
+            labelOpts={
+                "position": position,
+                "color": self._eff.text,
+                "fill": _qcolor(self._eff.label_fill),
+                "anchors": [(0, 0.5), (1, 0.5)]
+                if anchor_x is None
+                else [(anchor_x, 0.5), (anchor_x, 0.5)],
+            },
+        )
+        self.main.addItem(marker, ignoreBounds=True)
 
     def _draw_raw(self, x: np.ndarray, y: np.ndarray) -> None:
         s = self._eff

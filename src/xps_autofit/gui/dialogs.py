@@ -533,3 +533,159 @@ class LinkDialog(QDialog):
             kind: ComponentLink(target, float(v.value()), float(t.value()))
             for kind, (target, v, t) in self._rows.items()
         }
+
+
+class UPSDialog(QDialog):
+    """Photon energy and Fermi level of a UPS spectrum before the cutoff is read."""
+
+    SOURCES = (("He I (21.218 eV)", 21.218), ("He II (40.814 eV)", 40.814))
+
+    def __init__(
+        self, photon_energy: float | None, fermi_level: float, parent: QWidget | None = None
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("UPS: work function and ionization energy")
+        self.source = QComboBox()
+        for text, hv in self.SOURCES:
+            self.source.addItem(text, hv)
+        self.source.addItem("Other", None)
+        self.hv = QDoubleSpinBox()
+        self.hv.setRange(5.0, 2000.0)
+        self.hv.setDecimals(3)
+        self.hv.setSuffix(" eV")
+        self.fermi = QDoubleSpinBox()
+        self.fermi.setRange(-100.0, 2000.0)
+        self.fermi.setDecimals(3)
+        self.fermi.setSingleStep(0.01)
+        self.fermi.setSuffix(" eV")
+        self.fermi.setValue(fermi_level)
+        self.valence = QCheckBox("Valence-band edge and ionization energy")
+        self.valence.setChecked(True)
+        self.source.currentIndexChanged.connect(self._source_changed)
+        self.set_photon_energy(photon_energy if photon_energy is not None else 21.218)
+        form = QFormLayout()
+        form.addRow("Source", self.source)
+        form.addRow("Photon energy", self.hv)
+        form.addRow("Fermi level on the axis", self.fermi)
+        form.addRow(self.valence)
+        note = QLabel(
+            "Fermi level: where the Fermi edge of a metal measured under the same sample "
+            "bias appears on this spectrum's axis (0 when the axis is already referenced "
+            "to it; its kinetic energy for a kinetic-energy spectrum)."
+        )
+        note.setWordWrap(True)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        lay = QVBoxLayout(self)
+        lay.addLayout(form)
+        lay.addWidget(note)
+        lay.addWidget(buttons)
+
+    def _source_changed(self) -> None:
+        hv = self.source.currentData()
+        if hv is not None:
+            self.hv.setValue(float(hv))
+        self.hv.setEnabled(hv is None)
+
+    def set_photon_energy(self, hv: float) -> None:
+        for i in range(self.source.count()):
+            data = self.source.itemData(i)
+            if data is not None and abs(float(data) - hv) < 1e-3:
+                self.source.setCurrentIndex(i)
+                self._source_changed()
+                return
+        self.source.setCurrentIndex(self.source.count() - 1)
+        self.hv.setValue(hv)
+        self._source_changed()
+
+    def values(self) -> dict[str, Any]:
+        return {
+            "photon_energy": float(self.hv.value()),
+            "fermi_level": float(self.fermi.value()),
+            "valence": self.valence.isChecked(),
+        }
+
+
+class BandOffsetDialog(QDialog):
+    """Core levels and VBMs of two thick films and their interface (Kraut's method).
+
+    Each value box lists what the session holds (fitted component centres for core
+    levels, valence-band maxima found in the app for VBMs) and also takes a typed
+    number, ``932.40`` or ``932.40+-0.02``."""
+
+    FIELDS = (
+        ("a_core", "core", "Core level of thick A"),
+        ("a_vbm", "vbm", "VBM of thick A"),
+        ("b_core", "core", "Core level of thick B"),
+        ("b_vbm", "vbm", "VBM of thick B"),
+        ("interface_a", "core", "A core level at the interface"),
+        ("interface_b", "core", "B core level at the interface"),
+    )
+
+    def __init__(
+        self,
+        core_choices: list[tuple[str, Any]],
+        vbm_choices: list[tuple[str, Any]],
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Band offset (Kraut)")
+        self.a_name, self.b_name = QLineEdit("A"), QLineEdit("B")
+        self.a_gap, self.b_gap = QLineEdit(), QLineEdit()
+        for gap in (self.a_gap, self.b_gap):
+            gap.setPlaceholderText("band gap in eV (optional)")
+        self.boxes: dict[str, QComboBox] = {}
+        self._choices: dict[str, dict[str, Any]] = {}
+        form = QFormLayout()
+        form.addRow("Material A", self.a_name)
+        form.addRow("Material B", self.b_name)
+        for key, kind, caption in self.FIELDS:
+            box = QComboBox()
+            box.setEditable(True)
+            box.setMinimumContentsLength(34)
+            items = core_choices if kind == "core" else vbm_choices
+            self._choices[key] = dict(items)
+            for text, _value in items:
+                box.addItem(text)
+            box.setCurrentIndex(-1)
+            box.setEditText("")
+            self.boxes[key] = box
+            form.addRow(caption, box)
+            if key == "a_vbm":
+                form.addRow("Band gap of A", self.a_gap)
+            if key == "b_vbm":
+                form.addRow("Band gap of B", self.b_gap)
+        note = QLabel(
+            "E_VBM(A) - E_VBM(B) = (C_A - V_A) - (C_B - V_B) - (C_A,int - C_B,int); "
+            "positive: the valence-band maximum of A lies higher.  Pick a fitted component "
+            "or VBM, or type a value such as 932.40+-0.02."
+        )
+        note.setWordWrap(True)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        lay = QVBoxLayout(self)
+        lay.addLayout(form)
+        lay.addWidget(note)
+        lay.addWidget(buttons)
+
+    def set_value(self, key: str, text: str) -> None:
+        self.boxes[key].setEditText(text)
+
+    def values(self) -> dict[str, Any]:
+        """Keyword arguments of :func:`~xps_autofit.automation.band_offset.kraut_offset`:
+        a listed item gives its value, typed text is parsed there."""
+        out: dict[str, Any] = {}
+        for key, _kind, _caption in self.FIELDS:
+            text = self.boxes[key].currentText().strip()
+            out[key] = self._choices[key].get(text, text)
+        out["a_gap"] = self.a_gap.text().strip() or None
+        out["b_gap"] = self.b_gap.text().strip() or None
+        out["a_name"] = self.a_name.text().strip() or "A"
+        out["b_name"] = self.b_name.text().strip() or "B"
+        return out

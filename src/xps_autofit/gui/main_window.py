@@ -32,13 +32,16 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
+from ..automation.band_offset import BandOffset, BandOffsetError, Value, kraut_offset
 from ..automation.batch_fitting import RunOptions, run_batch, write_region_outputs
+from ..automation.edges import EdgeError
 from ..automation.identify import Identification, identify_elements
 from ..automation.model_selection import select_model
 from ..automation.peak_detection import residual_peak
 from ..automation.series import composition_series, series_origin_columns
 from ..automation.suggest import suggest_recipe
 from ..automation.survey_quant import SurveyQuant, quantify_survey
+from ..automation.ups import UPSResult, find_ups, ups_photon_energy
 from ..automation.valence_band import VBEdge, VBEdgeError, find_vb_edge
 from ..core.constraints import check_physical
 from ..core.fitting import (
@@ -78,12 +81,14 @@ from ..update_check import (
 )
 from .compat import pyside_refcount_warning
 from .dialogs import (
+    BandOffsetDialog,
     BatchDialog,
     ExportDialog,
     LinkDialog,
     PlotOptionsDialog,
     SeriesDialog,
     TableDialog,
+    UPSDialog,
 )
 from .panels import (
     ComponentsTable,
@@ -168,6 +173,8 @@ class MainWindow(QMainWindow):
         self.last_identification: Identification | None = None
         self.survey_quant: dict[str, SurveyQuant] = {}
         self.vb_edges: dict[str, VBEdge] = {}
+        self.ups_results: dict[str, UPSResult] = {}
+        self.band_offset_result: BandOffset | None = None
         """Valence-band edges found with Analysis > Valence-band edge, by spectrum key."""
         """Survey composition estimates by spectrum key (filled by IDENTIFY)."""
 
@@ -421,6 +428,24 @@ class MainWindow(QMainWindow):
             "(PNG, SVG or PDF by the file extension)"
         )
         self.act_vbm_figure.triggered.connect(self.save_vbm_figure_dialog)
+        self.act_ups = QAction("UPS: work function and ionization energy…", self)
+        self.act_ups.setShortcut("Ctrl+Shift+U")
+        self.act_ups.setToolTip(
+            "Secondary-electron cutoff of the selected UPS spectrum (work function = h nu - "
+            "cutoff) and, from its valence edge, the ionization energy"
+        )
+        self.act_ups.triggered.connect(self.ups_dialog)
+        self.act_ups_figure = QAction("Save UPS figure…", self)
+        self.act_ups_figure.setToolTip("The cutoff and valence-edge panels (PNG, SVG or PDF)")
+        self.act_ups_figure.triggered.connect(self.save_ups_figure_dialog)
+        self.act_band_offset = QAction("Band offset (Kraut)…", self)
+        self.act_band_offset.setToolTip(
+            "Valence- and conduction-band offsets of a heterojunction from the core levels "
+            "and VBMs of both thick films and both core levels at the interface"
+        )
+        self.act_band_offset.triggered.connect(self.band_offset_dialog)
+        self.act_band_diagram = QAction("Save band diagram…", self)
+        self.act_band_diagram.triggered.connect(self.save_band_diagram_dialog)
         self.act_suggest = QAction("Suggest recipe from survey…", self)
         self.act_suggest.setToolTip(
             "After IDENTIFY: write a recipe with one region per element (range, doublet, RSF)"
@@ -500,6 +525,10 @@ class MainWindow(QMainWindow):
             self.act_suggest,
             self.act_vbm,
             self.act_vbm_figure,
+            self.act_ups,
+            self.act_ups_figure,
+            self.act_band_offset,
+            self.act_band_diagram,
             self.act_series,
             self.act_rsf_library,
             self.act_clear_rsf_library,
@@ -1187,6 +1216,7 @@ class MainWindow(QMainWindow):
         self.session.remove(key)
         self.survey_quant.pop(key, None)
         self.vb_edges.pop(key, None)
+        self.ups_results.pop(key, None)
         self._current_key = None
         self.plot.show_spectrum(item.spectrum, "")
         self.components.show_result(None)
@@ -1924,6 +1954,185 @@ class MainWindow(QMainWindow):
             self.log(f"VBM figure: {figure}")
         return edge
 
+    def ups_dialog(self) -> UPSDialog | None:
+        """Analysis > UPS…: photon energy and Fermi level, then :meth:`ups_analysis`."""
+        cur = self.current()
+        if cur is None:
+            self.log("select a UPS spectrum first")
+            return None
+        hv, _note = ups_photon_energy(cur[1].spectrum, None)
+        dlg = UPSDialog(hv, 0.0, self)
+        if not self.runner.synchronous and dlg.exec() == QDialog.DialogCode.Accepted:
+            self.ups_analysis(**dlg.values())
+        return dlg
+
+    def ups_analysis(
+        self,
+        photon_energy: float | None = None,
+        fermi_level: float = 0.0,
+        valence: bool = True,
+        figure: str | Path | None = None,
+    ) -> UPSResult | None:
+        """Work function from the secondary-electron cutoff of the selected spectrum
+        and, with ``valence``, its valence edge and ionization energy
+        (:func:`~xps_autofit.automation.ups.find_ups`); the plot shows the spectrum on
+        its Fermi-referenced axis with both sets of lines."""
+        cur = self.current()
+        if cur is None:
+            self.log("select a UPS spectrum first")
+            return None
+        key, item = cur
+        try:
+            res = find_ups(
+                item.spectrum,
+                photon_energy=photon_energy,
+                fermi_level=fermi_level,
+                valence=valence,
+            )
+        except (EdgeError, ValueError) as exc:
+            self.log(f"{item.display_name}: no secondary-electron cutoff ({exc})")
+            return None
+        self.ups_results[key] = res
+        self.plot.show_ups(res, f"{item.display_name} - UPS")
+        err = f" ± {res.cutoff_err:.3f}" if res.cutoff_err is not None else ""
+        self.log(
+            f"{item.display_name}: work function {res.work_function:.3f}{err} eV (h nu "
+            f"{res.photon_energy:.3f} eV, cutoff {res.cutoff:.3f} eV, inflection "
+            f"{res.inflection:.3f} eV)"
+        )
+        status = f"Φ {res.work_function:.2f} eV"
+        if res.valence is not None and res.ionization_energy is not None:
+            ie_err = res.ionization_energy_err
+            e2 = f" ± {ie_err:.3f}" if ie_err is not None else ""
+            self.log(
+                f"  VBM {res.valence.vbm:.3f} eV, ionization energy "
+                f"{res.ionization_energy:.3f}{e2} eV"
+            )
+            status += f", IE {res.ionization_energy:.2f} eV"
+        for n in res.notes:
+            self.log(f"  {n}")
+        self.statusBar().showMessage(status, 8000)
+        if figure is not None:
+            self.save_ups_figure(figure)
+        return res
+
+    def save_ups_figure_dialog(self) -> None:
+        cur = self.current()
+        if cur is None:
+            self.log("select a UPS spectrum first")
+            return
+        default = Path(str(self.settings_store.value("export_dir", str(Path.home()))))
+        name = default / f"{Path(cur[1].path).stem}_ups.png"
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save UPS figure", str(name), "Images (*.png *.svg *.pdf)"
+        )
+        if path:
+            self.save_ups_figure(path)
+
+    def save_ups_figure(self, path: str | Path) -> Path | None:
+        """The selected spectrum's UPS figure (read with the defaults first when it has
+        not been); the format follows the extension (PNG if none)."""
+        cur = self.current()
+        if cur is None:
+            self.log("select a UPS spectrum first")
+            return None
+        key, item = cur
+        res = self.ups_results.get(key)
+        if res is None:
+            res = self.ups_analysis()
+        if res is None:
+            return None
+        from ..export.plots import plot_ups
+
+        p = Path(path)
+        if p.suffix.lower() not in (".png", ".svg", ".pdf"):
+            p = p.with_suffix(".png")
+        plot_ups(res, p, title=item.display_name)
+        self.settings_store.setValue("export_dir", str(p.parent))
+        self.log(f"UPS figure: {p}")
+        return p
+
+    def core_level_choices(self) -> list[tuple[str, Value]]:
+        """Centres of every fitted component in the session, for the band-offset dialog."""
+        out: list[tuple[str, Value]] = []
+        for key, item in self.session.items.items():
+            state = self.session.results.get(key)
+            result = state.result if state is not None else None
+            if result is None:
+                continue
+            for c in result.majors():
+                err = f" ± {c.center_err:.3f}" if c.center_err is not None else ""
+                text = f"{item.display_name} · {c.label}: {c.center:.3f}{err} eV"
+                out.append((text, Value(c.center, c.center_err, f"{item.display_name}:{c.label}")))
+        return out
+
+    def vbm_choices(self) -> list[tuple[str, Value]]:
+        """Valence-band maxima found in the app (VBM and UPS actions)."""
+        out: list[tuple[str, Value]] = []
+        found = [(k, "VBM", e) for k, e in self.vb_edges.items()] + [
+            (k, "UPS VBM", r.valence) for k, r in self.ups_results.items() if r.valence
+        ]
+        for key, what, edge in found:
+            item = self.session.items.get(key)
+            if item is None:
+                continue
+            err = f" ± {edge.vbm_err:.3f}" if edge.vbm_err is not None else ""
+            text = f"{item.display_name}: {what} {edge.vbm:.3f}{err} eV"
+            out.append((text, Value(edge.vbm, edge.vbm_err, item.display_name)))
+        return out
+
+    def band_offset_dialog(self) -> BandOffsetDialog:
+        """Analysis > Band offset (Kraut)…: pick or type the six values (and the gaps)."""
+        dlg = BandOffsetDialog(self.core_level_choices(), self.vbm_choices(), self)
+        if not self.runner.synchronous and dlg.exec() == QDialog.DialogCode.Accepted:
+            self.band_offset(**dlg.values())
+        return dlg
+
+    def band_offset(self, **values: Any) -> BandOffset | None:
+        """Kraut band offsets (:func:`~xps_autofit.automation.band_offset.kraut_offset`
+        keyword arguments); the result goes to the log and the status bar."""
+        try:
+            res = kraut_offset(**values)
+        except (BandOffsetError, TypeError) as exc:
+            self.log(f"band offset: {exc}")
+            return None
+        self.band_offset_result = res
+        for line in res.describe():
+            self.log(line)
+        status = f"ΔEv {res.valence_offset:+.2f} eV"
+        if res.conduction_offset is not None:
+            status += f", ΔEc {res.conduction_offset:+.2f} eV ({res.alignment})"
+        self.statusBar().showMessage(status, 10000)
+        return res
+
+    def save_band_diagram_dialog(self) -> None:
+        if self.band_offset_result is None:
+            self.log("compute a band offset first (Analysis > Band offset)")
+            return
+        default = Path(str(self.settings_store.value("export_dir", str(Path.home()))))
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Save band diagram",
+            str(default / "band_alignment.png"),
+            "Images (*.png *.svg *.pdf)",
+        )
+        if path:
+            self.save_band_diagram(path)
+
+    def save_band_diagram(self, path: str | Path) -> Path | None:
+        if self.band_offset_result is None:
+            self.log("compute a band offset first (Analysis > Band offset)")
+            return None
+        from ..export.plots import plot_band_alignment
+
+        p = Path(path)
+        if p.suffix.lower() not in (".png", ".svg", ".pdf"):
+            p = p.with_suffix(".png")
+        plot_band_alignment(self.band_offset_result, p)
+        self.settings_store.setValue("export_dir", str(p.parent))
+        self.log(f"band diagram: {p}")
+        return p
+
     def identify_current(self, tolerance: float = 1.5, min_confidence: float = 0.3) -> bool:
         """Identify the elements in the selected spectrum (meant for surveys)."""
         cur = self.current()
@@ -2297,7 +2506,7 @@ class MainWindow(QMainWindow):
 
     def export_report(self, path: str | Path) -> Path | None:
         """PDF of the current file: every fitted region of it and its composition."""
-        from ..export.report import ReportRegion, ReportVB, write_report
+        from ..export.report import ReportRegion, ReportUPS, ReportVB, write_report
 
         cur = self.current()
         if cur is None:
@@ -2314,6 +2523,11 @@ class MainWindow(QMainWindow):
             )
             for k in self.session.siblings(key)
             if k in self.vb_edges
+        ]
+        ups = [
+            ReportUPS("UPS", self.ups_results[k], self.session.items[k].display_name)
+            for k in self.session.siblings(key)
+            if k in self.ups_results
         ]
         for k in self.session.siblings(key):
             st = self.session.results.get(k)
@@ -2339,7 +2553,7 @@ class MainWindow(QMainWindow):
                     assignments=assignments,
                 )
             )
-        if not regions and not bands:
+        if not regions and not bands and not ups:
             self.log("nothing to report: fit the regions of this file first")
             return None
         recipe = self.session.recipe
@@ -2354,9 +2568,11 @@ class MainWindow(QMainWindow):
             source=str(item.path),
             recipe=recipe.name if recipe is not None else "manual settings",
             valence_bands=bands,
+            ups=ups,
         )
         self.settings_store.setValue("export_dir", str(p.parent))
         extra = f", {len(bands)} valence band(s)" if bands else ""
+        extra += f", {len(ups)} UPS reading(s)" if ups else ""
         self.log(f"report: {p} ({len(regions)} region(s){extra})")
         return p
 

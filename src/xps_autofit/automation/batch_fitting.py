@@ -73,6 +73,10 @@ class RegionReport:
     """``report: vbm`` regions: :meth:`VBEdge.to_dict` of the valence-band edge."""
     vb: tuple[Spectrum, Any] | None = field(default=None, repr=False)
     """``report: vbm`` regions: the cropped spectrum and the ``VBEdge`` (for the report)."""
+    ups: dict[str, Any] | None = None
+    """``report: ups`` regions: :meth:`UPSResult.to_dict` of the cutoff and valence edge."""
+    ups_result: Any = field(default=None, repr=False)
+    """``report: ups`` regions: the ``UPSResult`` (for the report)."""
     assignments: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     messages: list[str] = field(default_factory=list)
 
@@ -228,6 +232,44 @@ def _vbm_report(
     return rr
 
 
+def _ups_report(
+    path: Path, sample: str, spectrum: Spectrum, region: RegionSpec, options: RunOptions
+) -> RegionReport:
+    """Work function and ionization energy of a ``report: ups`` region, with a figure in
+    the requested image formats (``<file>__<region>_ups.png``)."""
+    from .edges import EdgeError
+    from .ups import find_ups
+
+    rr = RegionReport(str(path), sample, region.name, "reported")
+    spec = spectrum.crop(*region.range) if region.range else spectrum
+    try:
+        res = find_ups(
+            spec,
+            photon_energy=region.ups_photon_energy or options.photon_energy,
+            fermi_level=region.ups_fermi_level,
+            valence_window=region.vbm_edge_window,
+        )
+    except (EdgeError, ValueError) as exc:
+        rr.status = "failed"
+        rr.messages.append(f"no secondary-electron cutoff: {exc}")
+        return rr
+    rr.ups = res.to_dict()
+    rr.ups_result = res
+    rr.messages.extend(res.notes)
+    if region.notes.strip():
+        rr.messages.append(region.notes.strip())
+    out = Path(options.output_dir)
+    for fmt in ("png", "svg", "pdf"):
+        if fmt in options.formats:
+            from ..export.plots import plot_ups
+
+            out.mkdir(parents=True, exist_ok=True)
+            target = out / f"{path.stem}__{slug(region.name)}_ups.{fmt}"
+            plot_ups(res, target, title=f"{sample} - {region.name}", style=options.figure_style)
+            rr.outputs[fmt] = str(target)
+    return rr
+
+
 def _pick_reference_component(selection: SelectionResult, component: str | None) -> Any:
     best = selection.best
     if best is None:
@@ -350,6 +392,9 @@ def fit_file(path: str | Path, recipe: Recipe, options: RunOptions) -> FileRepor
         if region.report == "vbm":
             report.regions.append(_vbm_report(path, str(sample), spectrum, region, options))
             continue
+        if region.report == "ups":
+            report.regions.append(_ups_report(path, str(sample), spectrum, region, options))
+            continue
         rr = RegionReport(str(path), str(sample), region.name, "reported")
         hv = _photon_energy(spectrum, recipe, options)
         info = _auger_report(spectrum, region, hv)
@@ -378,13 +423,18 @@ def fit_file(path: str | Path, recipe: Recipe, options: RunOptions) -> FileRepor
 
 
 def _write_file_report(path: Path, report: FileReport, recipe: Recipe, options: RunOptions) -> Path:
-    from ..export.report import ReportRegion, ReportVB, write_report
+    from ..export.report import ReportRegion, ReportUPS, ReportVB, write_report
 
     regions = []
     bands = [
         ReportVB(rr.region, rr.vb[0], rr.vb[1], rr.vb[0].name)
         for rr in report.regions
         if rr.vb is not None
+    ]
+    ups = [
+        ReportUPS(rr.region, rr.ups_result, rr.ups_result.spectrum_name)
+        for rr in report.regions
+        if rr.ups_result is not None
     ]
     for rr in report.regions:
         sel = rr.selection
@@ -417,6 +467,7 @@ def _write_file_report(path: Path, report: FileReport, recipe: Recipe, options: 
         recipe=recipe.name,
         style=options.figure_style,
         valence_bands=bands,
+        ups=ups,
     )
 
 
@@ -553,6 +604,17 @@ def write_summary(batch: BatchReport, options: RunOptions) -> dict[str, str]:
                     vbm_window_spread_eV=r.vbm["window_spread_eV"],
                     vbm_band_maximum_eV=r.vbm["band_maximum_eV"],
                     vbm_edge_eV=" - ".join(f"{e:.2f}" for e in r.vbm["edge"]["range_eV"]),
+                )
+            if r.ups:
+                row.update(
+                    ups_work_function_eV=r.ups["work_function_eV"],
+                    ups_work_function_err=r.ups["work_function_err"],
+                    ups_ionization_energy_eV=r.ups["ionization_energy_eV"],
+                    ups_ionization_energy_err=r.ups["ionization_energy_err"],
+                    ups_cutoff_eV=r.ups["cutoff_eV"],
+                    ups_inflection_eV=r.ups["inflection_eV"],
+                    ups_vbm_eV=r.ups["vbm_eV"],
+                    ups_photon_energy_eV=r.ups["photon_energy_eV"],
                 )
             row["messages"] = " | ".join(m for m in r.messages if m)
             region_rows.append(row)

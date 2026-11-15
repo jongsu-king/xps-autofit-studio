@@ -467,3 +467,87 @@ reason when there is no edge. When the recipe has a charge reference (applied
 unless `--no-charge-correction`), the valence band is shifted like every other
 region of the file before the edge is read. The app's VBM action
 uses such a region of the recipe in use when one covers the spectrum.
+
+The line fitting, the windows and the window spread live in `automation/edges.py`
+(`fit_rising_edge`); the secondary-electron cutoff below reads the same kind of
+edge with the energy axis reversed.
+
+## 14. UPS: work function and ionization energy
+
+`xps-autofit ups`, *Analysis > UPS: work function and ionization energy* and
+`report: ups` recipe regions read a UPS spectrum on a binding-energy axis
+referenced to the Fermi level (`automation/ups.py`):
+
+* **work function** `Phi = h nu - E_cut`, with `E_cut` the secondary-electron
+  cutoff;
+* **ionization energy** `IE = h nu - (E_cut - E_VBM) = Phi + E_VBM`, with `E_VBM`
+  the valence-band maximum (HOMO onset of an organic film) of the same spectrum.
+
+The cutoff is read like the VBM, mirrored: a line through the steep falling edge
+meets a line through the flat baseline beyond the cutoff. The search range runs
+from 1 eV below the largest smoothed intensity of the upper half of the spectrum
+(the secondary-electron maximum) to its end; the baseline level is the median of
+the last 0.5 eV, which must be flat ("the spectrum ends on the edge" otherwise);
+smoothing is 0.1 eV. The edge window 0.2-0.6 is a fraction of the fall from the
+secondary-electron maximum. A steep cutoff sampled coarsely can leave fewer than
+four points in that window; the window is then widened to 0.1-0.9 (noted), and a
+cutoff with fewer than three points even then is refused. The inflection point
+(steepest descent of the smoothed edge, refined between grid points by a parabola)
+is reported alongside. The valence edge is read by `find_vb_edge` between the start
+of the spectrum and 40 % of the way to the cutoff (or `--valence-range`); a valence
+edge within 0.2 eV of the Fermi level is noted as metallic.
+
+The photon energy is the one given, else the file's (VAMAS source energy), else He
+I 21.218 eV (noted); a work function outside 1.5-8 eV is noted. A biased sample's
+axis must be referenced to the Fermi edge of a metal measured under the same bias:
+`--fermi-level` is where that edge appears on the spectrum as read (its binding
+energy, or its kinetic energy for a kinetic-energy spectrum, `BE = E_F - KE`).
+
+Synthetic UPS spectra (`synthesize_ups`: a valence band rising linearly over 1 eV
+and secondary electrons with the Chung-Everhart distribution `E / (E + 1.2)^4` of
+their kinetic energy above the vacuum level, Gaussian resolution `R`, Poisson
+noise, 0.02 eV steps), work functions 3.8, 4.4 and 5.1 eV, three seeds each:
+
+| R (eV) | work function - truth (eV) | inflection - true cutoff (eV) | VBM - truth (eV) |
+|---|---|---|---|
+| 0.05 | -0.013 to -0.017 | -0.04 | within 0.01 |
+| 0.1 | -0.020 to -0.026 | -0.05 to -0.06 | within 0.02 |
+| 0.2 | -0.052 to -0.056 | -0.06 to -0.10 | within 0.02 |
+| 0.3 | -0.103 to -0.107 | -0.06 to -0.11 | within 0.01 |
+
+Extrapolation therefore reads the work function about `R / 3` low, the standard
+errors (0.002-0.007 eV) being far smaller than this bias; the true onset lies
+between the extrapolated cutoff and the inflection. At 0.05 eV steps the widened
+window reads another 0.015 eV lower. Compare work functions measured at the same
+resolution and read the same way; the figure shows both lines so the reading can be
+checked.
+
+## 15. Band offsets (Kraut's method)
+
+`xps-autofit band-offset` and *Analysis > Band offset (Kraut)* compute the
+valence-band offset of a heterojunction A/B from the core level `C` and VBM `V`
+(binding energies) of a thick film of each and both core levels at the interface
+(`automation/band_offset.py`; Kraut et al., Phys. Rev. Lett. 44, 1620 (1980)):
+
+    E_VBM(A) - E_VBM(B) = (C_A - V_A) - (C_B - V_B) - (C_A,int - C_B,int)
+
+on an energy scale increasing towards the vacuum level (positive: the VBM of A is
+higher). Band bending and charging move a film's core level and VBM together, so
+the core-to-VBM distances are bulk constants and the interface core-level
+difference carries the alignment. With both band gaps, `E_CBM(A) - E_CBM(B) =
+Delta E_V + Eg_A - Eg_B` and the alignment type follows: straddling (type I) when
+the offsets have opposite signs, staggered (type II) when they have the same sign,
+broken gap (type III) when one valence-band maximum lies above the other's
+conduction-band minimum. Standard errors are added in quadrature (a missing one
+counts as zero and is listed); an interface core level more than 3 eV from the
+thick film's is noted (a different line or charge reference).
+
+Each value is a number (`932.40`, `932.40+-0.02`), a project file of a fit with an
+optional component (`fit.json:Cu(I)`, the largest component otherwise) for core
+levels, or the JSON of `vbm --json` / `ups --json` (`FILE[:SPECTRUM]`) for VBMs; in
+the app the boxes list the fitted component centres and the VBMs found in the
+session. The check in `tests/test_band_alignment.py` reproduces the hand
+calculation for Cu2O/ZnO-like numbers (VBM offset +2.20 eV, CBM offset +1.00 eV,
+type II). Charge referencing must be the same for all four spectra: Kraut's method
+uses differences only, so any common shift cancels, but a shift applied to one
+spectrum and not another does not.

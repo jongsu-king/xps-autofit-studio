@@ -296,6 +296,67 @@ def synthesize_valence_band(
     return spec, truth
 
 
+def synthesize_ups(
+    work_function: float = 4.4,
+    vbm: float = 0.8,
+    seed: int | None = 0,
+    photon_energy: float = 21.218,
+    lo: float = -2.0,
+    hi: float | None = None,
+    step: float = 0.02,
+    resolution_fwhm: float = 0.1,
+    se_height: float = 20000.0,
+    band_height: float = 3000.0,
+    se_width: float = 1.2,
+    baseline: float = 5.0,
+    name: str = "UPS",
+) -> tuple[Spectrum, dict[str, Any]]:
+    """A He I UPS spectrum on a Fermi-referenced binding-energy axis: a valence band
+    rising linearly from ``vbm`` over 1 eV, and secondary electrons with the
+    Chung-Everhart distribution ``E / (E + se_width)^4`` of their kinetic energy ``E``
+    above the vacuum level, which starts at the cutoff ``photon_energy -
+    work_function``; Gaussian broadening of ``resolution_fwhm`` and Poisson noise.
+    The spectrum runs to ``hi`` (default 1.5 eV beyond the cutoff).
+    """
+    cutoff = photon_energy - work_function
+    hi = cutoff + 1.5 if hi is None else hi
+    x = np.arange(lo, hi + step / 2, step)
+    fine = np.arange(lo - 2.0, hi + 2.0, step / 4)
+    ek = np.clip(cutoff - fine, 0.0, None)
+    ce = ek / (ek + se_width) ** 4
+    se = se_height * ce / np.max(ce)
+    rise = np.clip(fine - vbm, 0.0, 1.0)
+    top = vbm + 1.0
+    band = np.where(fine <= top, 1.0, np.exp(-0.5 * ((fine - top) / 2.0) ** 2))
+    second = 0.6 * np.exp(-0.5 * ((fine - (top + 4.0)) / 1.5) ** 2) * (fine > vbm)
+    vb = band_height * (rise * band + second) * (fine < cutoff)
+    sig = resolution_fwhm / (2.0 * np.sqrt(2.0 * np.log(2.0)))
+    kx = np.arange(-5 * sig, 5 * sig + step / 8, step / 4)
+    kernel = np.exp(-0.5 * (kx / sig) ** 2)
+    broadened = np.convolve(se + vb, kernel / kernel.sum(), mode="same")
+    clean = baseline + np.interp(x, fine, broadened)
+    rng = np.random.default_rng(seed)
+    y = rng.poisson(np.maximum(clean, 0.0)).astype(float)
+    spec = Spectrum(
+        x,
+        y,
+        name=name,
+        intensity_unit="counts",
+        photon_energy=photon_energy,
+        metadata={"synthetic": True, "ups": True},
+    )
+    truth = {
+        "work_function": work_function,
+        "cutoff": cutoff,
+        "vbm": vbm,
+        "ionization_energy": work_function + vbm,
+        "photon_energy": photon_energy,
+        "resolution_fwhm": resolution_fwhm,
+        "seed": seed,
+    }
+    return spec, truth
+
+
 def example_dataset(out_dir: str | Path, seed: int = 1) -> list[Path]:
     """Write a small example data set in several file formats and a ``truth.json``."""
     out = Path(out_dir)

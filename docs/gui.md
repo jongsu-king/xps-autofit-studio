@@ -82,7 +82,8 @@ AMBIGUOUS / NEEDS REVIEW / FAILED / MANUAL FIT).
    factor, then one page per region with the figure, the component table
    (including the suggested chemical state) and the selection notes. Valence-band
    maxima found with *Analysis > Valence-band edge* on spectra of the file add a
-   table to the first page and one page each with the figure.
+   table to the first page and one page each with the figure; UPS readings
+   (*Analysis > UPS*) add a UPS table and a two-panel page each.
    **Save plot image…** (Ctrl+Shift+S) saves the live view as PNG; **Copy table**
    (Ctrl+Shift+C, or Ctrl+C inside a table) puts the current table on the clipboard
    as tab-separated text for a spreadsheet.
@@ -152,6 +153,36 @@ are used (the log says so), as in a batch run. **Save VBM figure…** writes the
 Origin-style figure (PNG, SVG or PDF by the extension).
 
 ![Valence-band maximum of a synthetic oxide valence band](images/gui_vbm.png)
+
+## UPS: work function and ionization energy
+
+**Analysis > UPS: work function and ionization energy…** (Ctrl+Shift+U) asks for the
+source (He I, He II or another photon energy; the file's when it has one) and where
+the Fermi level lies on the spectrum's axis (0 when the binding energy is already
+referenced to it; for a biased sample, where the Fermi edge of a metal measured
+under the same bias appears). It then reads the secondary-electron cutoff (work
+function = h nu - cutoff) and the valence edge (ionization energy = h nu - (cutoff -
+VBM)) by linear extrapolation (`algorithm.md`, section 14). The plot shows the
+spectrum on its Fermi-referenced axis with both pairs of lines and both markers; the
+log gives the work function with its standard error, the cutoff, the inflection
+point, the VBM and the ionization energy. **Save UPS figure…** writes the
+two-panel Origin-style figure; `xps-autofit ups` and `report: ups` recipe regions do
+the same from the command line and in batch runs.
+
+![Work function and ionization energy of a synthetic P3HT UPS spectrum](images/gui_ups.png)
+
+## Band offset (Kraut)
+
+**Analysis > Band offset (Kraut)…** computes the valence-band offset of a
+heterojunction A/B from the core level and VBM of a thick film of each and both core
+levels at the interface (`algorithm.md`, section 15). Each box lists the fitted
+component centres (core levels) or the VBMs found in the session (VBM and UPS
+actions) and also takes a typed value such as `932.40+-0.02`; with both band gaps
+the conduction-band offset and the alignment type (straddling, staggered, broken
+gap) follow. The result goes to the log; **Save band diagram…** writes the band
+edges of both materials on one energy scale with the offsets marked.
+`xps-autofit band-offset` takes the same values, or project files of fits and the
+JSON of `vbm --json` / `ups --json`.
 
 ## Composition series
 

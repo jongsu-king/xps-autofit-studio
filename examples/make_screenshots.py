@@ -29,6 +29,7 @@ from xps_autofit.synthetic import (  # noqa: E402
     p3ht_c1s,
     p3ht_s2p,
     synthesize,
+    synthesize_ups,
     synthesize_valence_band,
 )
 
@@ -187,6 +188,23 @@ def main(out_dir: str | Path) -> list[Path]:
         win.valence_band_edge()
         app.processEvents()
         p = out / "gui_vbm.png"
+        win.grab().save(str(p))
+        written.append(p)
+
+        # 6d. UPS: secondary-electron cutoff (work function) and valence edge (IE)
+        ups, _ = synthesize_ups(work_function=4.4, vbm=0.8, seed=3, name="P3HT UPS")
+        ups_path = data / "p3ht_film_ups.csv"
+        ups_path.write_text(
+            "Binding Energy (eV),Counts\n"
+            + "\n".join(f"{e:.3f},{int(c)}" for e, c in zip(ups.energy, ups.intensity))
+            + "\n",
+            encoding="utf-8",
+        )
+        keys = win.load_files([str(ups_path)])
+        win.select_key(keys[0])
+        win.ups_analysis(photon_energy=21.218)
+        app.processEvents()
+        p = out / "gui_ups.png"
         win.grab().save(str(p))
         written.append(p)
 
