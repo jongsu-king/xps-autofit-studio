@@ -87,6 +87,10 @@ regions:
     report: ups                # work function and ionization energy (He I UPS)
     ups_photon_energy: 21.218  # default: the file's, else He I
     ups_fermi_level: 0.0       # Fermi edge on the axis as read (biased samples)
+  - name: REELS
+    fit: false
+    report: reels              # band gap from the loss onset (REELS)
+    reels_background: auto     # auto | mirror | none (elastic tail under the onset)
 ```
 
 `report: ups` regions write `ups_work_function_eV`, `ups_work_function_err`,
@@ -95,6 +99,12 @@ regions:
 `summary_regions.csv`, a two-panel figure `<file>__<region>_ups.png` and, with
 `--formats report`, a UPS table and page in the file's PDF report;
 `vbm_edge_window` applies to the valence edge. See `docs/algorithm.md` section 14.
+`report: reels` regions write `reels_band_gap_eV`, `reels_band_gap_err`,
+`reels_band_gap_fit_eV` (threshold fit), `reels_onset_exponent`,
+`reels_elastic_fwhm_eV`, `reels_loss_maximum_eV` and `reels_background`, a
+two-panel figure `<file>__<region>_reels.png` and a REELS table and page in the PDF
+report; the region's `range` is on the axis of the file and must hold the elastic
+peak. See `docs/algorithm.md` section 16.
 
 `background: {type: auto}` fits every background in `shirley, tougaard, linear`,
 `mode: auto` both the static and the active form of Shirley and Tougaard, and

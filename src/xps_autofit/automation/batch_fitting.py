@@ -77,6 +77,10 @@ class RegionReport:
     """``report: ups`` regions: :meth:`UPSResult.to_dict` of the cutoff and valence edge."""
     ups_result: Any = field(default=None, repr=False)
     """``report: ups`` regions: the ``UPSResult`` (for the report)."""
+    reels: dict[str, Any] | None = None
+    """``report: reels`` regions: :meth:`REELSResult.to_dict` of the band gap."""
+    reels_result: Any = field(default=None, repr=False)
+    """``report: reels`` regions: the ``REELSResult`` (for the report)."""
     assignments: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     messages: list[str] = field(default_factory=list)
 
@@ -270,6 +274,37 @@ def _ups_report(
     return rr
 
 
+def _reels_report(
+    path: Path, sample: str, spectrum: Spectrum, region: RegionSpec, options: RunOptions
+) -> RegionReport:
+    """Band gap of a ``report: reels`` region, with a figure in the requested image
+    formats (``<file>__<region>_reels.png``)."""
+    from .reels import REELSError, find_reels
+
+    rr = RegionReport(str(path), sample, region.name, "reported")
+    try:
+        res = find_reels(spectrum, energy_range=region.range, background=region.reels_background)
+    except (REELSError, ValueError) as exc:
+        rr.status = "failed"
+        rr.messages.append(f"no band gap: {exc}")
+        return rr
+    rr.reels = res.to_dict()
+    rr.reels_result = res
+    rr.messages.extend(res.notes)
+    if region.notes.strip():
+        rr.messages.append(region.notes.strip())
+    out = Path(options.output_dir)
+    for fmt in ("png", "svg", "pdf"):
+        if fmt in options.formats:
+            from ..export.plots import plot_reels
+
+            out.mkdir(parents=True, exist_ok=True)
+            target = out / f"{path.stem}__{slug(region.name)}_reels.{fmt}"
+            plot_reels(res, target, title=f"{sample} - {region.name}", style=options.figure_style)
+            rr.outputs[fmt] = str(target)
+    return rr
+
+
 def _pick_reference_component(selection: SelectionResult, component: str | None) -> Any:
     best = selection.best
     if best is None:
@@ -395,6 +430,9 @@ def fit_file(path: str | Path, recipe: Recipe, options: RunOptions) -> FileRepor
         if region.report == "ups":
             report.regions.append(_ups_report(path, str(sample), spectrum, region, options))
             continue
+        if region.report == "reels":
+            report.regions.append(_reels_report(path, str(sample), spectrum, region, options))
+            continue
         rr = RegionReport(str(path), str(sample), region.name, "reported")
         hv = _photon_energy(spectrum, recipe, options)
         info = _auger_report(spectrum, region, hv)
@@ -423,7 +461,7 @@ def fit_file(path: str | Path, recipe: Recipe, options: RunOptions) -> FileRepor
 
 
 def _write_file_report(path: Path, report: FileReport, recipe: Recipe, options: RunOptions) -> Path:
-    from ..export.report import ReportRegion, ReportUPS, ReportVB, write_report
+    from ..export.report import ReportREELS, ReportRegion, ReportUPS, ReportVB, write_report
 
     regions = []
     bands = [
@@ -435,6 +473,11 @@ def _write_file_report(path: Path, report: FileReport, recipe: Recipe, options: 
         ReportUPS(rr.region, rr.ups_result, rr.ups_result.spectrum_name)
         for rr in report.regions
         if rr.ups_result is not None
+    ]
+    reels = [
+        ReportREELS(rr.region, rr.reels_result, rr.reels_result.spectrum_name)
+        for rr in report.regions
+        if rr.reels_result is not None
     ]
     for rr in report.regions:
         sel = rr.selection
@@ -468,6 +511,7 @@ def _write_file_report(path: Path, report: FileReport, recipe: Recipe, options: 
         style=options.figure_style,
         valence_bands=bands,
         ups=ups,
+        reels=reels,
     )
 
 
@@ -615,6 +659,16 @@ def write_summary(batch: BatchReport, options: RunOptions) -> dict[str, str]:
                     ups_inflection_eV=r.ups["inflection_eV"],
                     ups_vbm_eV=r.ups["vbm_eV"],
                     ups_photon_energy_eV=r.ups["photon_energy_eV"],
+                )
+            if r.reels:
+                row.update(
+                    reels_band_gap_eV=r.reels["band_gap_eV"],
+                    reels_band_gap_err=r.reels["band_gap_err"],
+                    reels_band_gap_fit_eV=r.reels["band_gap_fit_eV"],
+                    reels_onset_exponent=r.reels["onset_exponent"],
+                    reels_elastic_fwhm_eV=r.reels["elastic_fwhm_eV"],
+                    reels_loss_maximum_eV=r.reels["loss_maximum_eV"],
+                    reels_background=r.reels["background"],
                 )
             row["messages"] = " | ".join(m for m in r.messages if m)
             region_rows.append(row)

@@ -15,7 +15,8 @@ both band gaps the conduction-band offset follows,
 ``E_CBM(A) - E_CBM(B) = Delta E_V + Eg_A - Eg_B``, and the type of the alignment.
 
 Values come as numbers with an optional standard error, from a project file of a
-fit (a component centre) or from the JSON output of ``vbm`` / ``ups``.  Errors are
+fit (a component centre), from the JSON output of ``vbm`` / ``ups`` (VBMs) or of
+``reels`` (band gaps).  Errors are
 added in quadrature; a missing error counts as zero and is noted.
 """
 
@@ -54,8 +55,8 @@ class Value:
 def parse_value(text: str | float | Value, kind: str = "core") -> Value:
     """``932.40``, ``932.40+-0.02``, ``932.40±0.02`` or ``932.40,0.02``; or
     ``FILE[:COMPONENT]`` - a project JSON of a fit (``kind="core"``: the centre of the
-    component, or of the largest one) or the JSON output of ``vbm`` / ``ups``
-    (``kind="vbm"``)."""
+    component, or of the largest one), the JSON output of ``vbm`` / ``ups``
+    (``kind="vbm"``) or of ``reels`` (``kind="gap"``: the linear-onset band gap)."""
     if isinstance(text, Value):
         return text
     if isinstance(text, int | float):
@@ -64,20 +65,24 @@ def parse_value(text: str | float | Value, kind: str = "core") -> Value:
     if m:
         err = None if m.group(2) is None else abs(float(m.group(2)))
         return Value(float(m.group(1)), err)
-    if kind == "gap":
-        raise BandOffsetError(f"band gap {text!r} is not a number")
     path, sep, label = text.rpartition(":")
     if sep and Path(path).is_file():
         p = Path(path)
     elif Path(text).is_file():  # no component, or a colon in the path (C:\\...)
         p, label = Path(text), ""
+    elif kind == "gap":
+        raise BandOffsetError(f"band gap {text!r} is neither a number nor a reels JSON file")
     else:
         raise BandOffsetError(f"{text!r} is neither a number nor a file")
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise BandOffsetError(f"cannot read {p}: {exc}") from None
-    return _from_vbm(data, p, label) if kind == "vbm" else _from_project(data, p, label)
+    if kind == "gap":
+        return _from_json(data, p, label, "band_gap_eV", "band_gap_err", "band gap")
+    if kind == "vbm":
+        return _from_json(data, p, label, "vbm_eV", "vbm_err", "VBM")
+    return _from_project(data, p, label)
 
 
 def _from_project(data: Any, path: Path, label: str) -> Value:
@@ -106,18 +111,20 @@ def _from_project(data: Any, path: Path, label: str) -> Value:
     )
 
 
-def _from_vbm(data: Any, path: Path, which: str) -> Value:
+def _from_json(data: Any, path: Path, which: str, key: str, err_key: str, what: str) -> Value:
+    """One ``key`` value of the JSON output of ``vbm``, ``ups`` or ``reels`` (a list of
+    results or one), chosen by spectrum name when there are several."""
     items = data if isinstance(data, list) else [data]
-    found = [d for d in items if isinstance(d, dict) and d.get("vbm_eV") is not None]
+    found = [d for d in items if isinstance(d, dict) and d.get(key) is not None]
     if which:
         found = [d for d in found if d.get("spectrum") == which]
     if not found:
-        raise BandOffsetError(f"{path} has no VBM" + (f" for {which!r}" if which else ""))
+        raise BandOffsetError(f"{path} has no {what}" + (f" for {which!r}" if which else ""))
     if len(found) > 1:
         names = ", ".join(repr(d.get("spectrum")) for d in found)
-        raise BandOffsetError(f"{path} has several VBMs ({names}); name one: FILE:SPECTRUM")
+        raise BandOffsetError(f"{path} has several {what}s ({names}); name one: FILE:SPECTRUM")
     d = found[0]
-    return Value(float(d["vbm_eV"]), d.get("vbm_err"), f"{path.name}:{d.get('spectrum', '')}")
+    return Value(float(d[key]), d.get(err_key), f"{path.name}:{d.get('spectrum', '')}")
 
 
 @dataclass

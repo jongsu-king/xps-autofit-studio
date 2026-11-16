@@ -544,10 +544,114 @@ thick film's is noted (a different line or charge reference).
 
 Each value is a number (`932.40`, `932.40+-0.02`), a project file of a fit with an
 optional component (`fit.json:Cu(I)`, the largest component otherwise) for core
-levels, or the JSON of `vbm --json` / `ups --json` (`FILE[:SPECTRUM]`) for VBMs; in
-the app the boxes list the fitted component centres and the VBMs found in the
-session. The check in `tests/test_band_alignment.py` reproduces the hand
+levels, or the JSON of `vbm --json` / `ups --json` (`FILE[:SPECTRUM]`) for VBMs and
+of `reels --json` for band gaps (§16); in the app the boxes list the fitted
+component centres, the VBMs and the REELS band gaps found in the session. The check in `tests/test_band_alignment.py` reproduces the hand
 calculation for Cu2O/ZnO-like numbers (VBM offset +2.20 eV, CBM offset +1.00 eV,
 type II). Charge referencing must be the same for all four spectra: Kraut's method
 uses differences only, so any common shift cancels, but a shift applied to one
 spectrum and not another does not.
+
+## 16. REELS: band gap from the loss onset
+
+`xps-autofit reels`, *Analysis > REELS: band gap* and `report: reels` recipe
+regions read the band gap from a reflection electron energy-loss spectrum
+(`automation/reels.py`). An electron reflected from the surface loses at least the
+band gap when it excites a transition across it, so between the elastic peak and
+`Eg` the loss spectrum is empty, apart from the tail of the elastic peak itself.
+
+1. **Elastic peak.** The largest intensity; its FWHM from the half-maximum crossings
+   and its centre midway between them (the maximum of noisy counts is not precise
+   enough for step 2). The energy loss is `E_el - E` on a kinetic-energy axis and
+   `E - E_el` on a binding-energy axis (a reader's KE-to-BE conversion with an
+   assumed photon energy does not matter) or an energy-loss axis.
+2. **Elastic tail.** The gain side (`Delta < 0`) has no losses; mirrored onto the
+   loss side and subtracted, it removes the tail of a symmetric elastic peak.
+   Beyond the measured gain side the tail is continued as `c + a / Delta^2` fitted to
+   the outer gain side. This needs the gain side to reach two FWHM; with less,
+   `--background auto` keeps the spectrum as it is and notes that a small gap then
+   reads high.
+3. **Onset.** Followed back from the loss maximum while the smoothed residual (0.5 eV)
+   stays five standard errors above zero. When this rise runs into the elastic peak
+   (a tail the mirror did not remove, or no subtraction), the onset starts at the
+   lowest point between them.
+4. **Band gap** by linear extrapolation, the usual reading. A line through 1 eV of the
+   edge (`--onset-width`) meets the level of the gap: the weighted mean residual from
+   2.5 to 0.5 eV below the onset (or around the lowest point), or a line over
+   `--baseline`. The line's window lies on the energy grid; from the onset it moves
+   down to the lowest window that still starts 0.3 eV (`--onset-offset`) above the
+   gap it gives. An earlier version iterated the window from the onset; two copies of
+   one spectrum differing by 1e-13 eV then settled on windows 0.06 eV apart, which
+   the walk on the grid avoids. `window_spread` is half the range of gaps from
+   windows 0.1 eV shorter or longer at either end.
+5. **Threshold fit** (cross-check, `--no-threshold` to skip). The baseline plus
+   `A (Delta - Eg)_+^n` convolved with the measured elastic peak (its gain half
+   mirrored, three FWHM each side) is fitted from 1 eV below to 2.5 eV above the
+   linear gap, `n` free in 0.3-3. The resolution enters through the measured peak;
+   `n` describes the onset (about 0.5 for a direct gap, 2 for an indirect or
+   amorphous one). A fit whose exponent runs to a bound is dropped (noted); a fit more
+   than 0.3 eV from the linear gap is noted as a curved onset.
+
+Notes also flag an onset within 1.5 elastic FWHM (the tail decides the gap), an
+asymmetric elastic peak (half widths differing by more than a fifth of the FWHM)
+and an energy step coarser than a quarter of the FWHM. The output carries the
+elastic FWHM, the beam energy when the axis gives it, and the loss maximum (usually
+the plasmon).
+
+**Validation.** Synthetic spectra (`synthesize_reels`, on a kinetic-energy axis):
+
+* the single-scattering loss is `T(u) (0.25 + D(Delta) / D_max)`, where
+  `u = Delta - Eg` and the onset is `T(u) = u^n / (u^n + 2.5^n)`;
+* `D` is a Drude plasmon at 22 eV with a width of 7 eV;
+* the loss is convolved with the elastic peak, a pseudo-Voigt with 20 % Lorentzian
+  share;
+* the loss maximum is 10 % of the elastic peak (1e5 counts), with Poisson noise and
+  0.05 eV steps from -5 to 40 eV.
+
+The benchmark covers gaps of 1.5, 2.2, 3.2, 4.5 and 5.5 eV with three seeds each.
+The table gives the reading minus the true gap (eV):
+
+| onset `n` | elastic FWHM (eV) | linear extrapolation | threshold fit |
+|---|---|---|---|
+| 0.5 | 0.5 | -0.48 to -0.36 | -0.06 to +0.03 |
+| 0.5 | 0.8 | -0.50 to -0.40 | -0.04 to +0.05 |
+| 0.5 | 1.2 | -0.71 to -0.21 | -0.11 to +0.03 |
+| 1 | 0.5 | -0.21 to -0.12 | +0.01 to +0.13 |
+| 1 | 0.8 | -0.25 to -0.19 | -0.04 to +0.19 |
+| 1 | 1.2 | -0.79 to -0.10 | -0.27 to +0.40 |
+| 1.5 | 0.5 | +0.05 to +0.17 | +0.00 to +0.23 |
+| 1.5 | 0.8 | -0.13 to +0.17 | -0.06 to +0.41 |
+| 1.5 | 1.2 | -0.36 to +0.39 | -0.25 to +0.86 |
+
+The threshold fit was dropped in 7 of the 135 spectra.
+
+The linear extrapolation reads low when the onset bends over (`n` < 1 and the
+saturating `T`) and when the elastic peak is wide; the threshold fit follows the
+true onset more closely except for convex onsets under a wide peak. Variations, as
+the full range over all cells and, in brackets, for an elastic FWHM of 0.8 eV or
+less:
+
+* the onset rising over 5 eV instead of 2.5 eV: -0.71 to +0.62 (-0.47 to +0.35);
+* 0.1 eV steps: -0.97 to +0.20 (-0.53 to +0.20);
+* 2e4 counts: -1.11 to +0.24 (-0.57 to +0.24);
+* a 2 % loss-side tail on the elastic peak: -1.27 to +0.67 (-0.89 to +0.67).
+
+These are limits, not defaults:
+
+* **Lorentzian elastic peak.** With 50 % Lorentzian share the long tails smear
+  plasmon intensity under the gap, and the linear gap reads up to 2.1 eV low.
+* **Short gain side.** With the gain side cut at 1.5 eV, so that nothing is
+  subtracted, a 1.5 eV gap reads up to +4.2 eV high under a 1.2 eV elastic peak.
+  Gaps of 4.5 eV and more stay within -0.44 to +0.37 eV.
+
+Over all 945 spectra, 145 were off by more than 0.5 eV, and 142 of those carried a
+note: curved onset, resolution limit, no subtraction or asymmetric peak.
+
+Linear extrapolation is the reading most REELS gaps in the literature use, so
+`band_gap` is that reading, and it is what `band-offset` takes from a `reels` JSON
+file. Its bias depends on the shape of the onset, which is not known beforehand. Read
+the two values together: when they differ, the onset is curved and the gap is
+uncertain by about their difference. Compare gaps measured with the same elastic
+width and read the same way. These are synthetic results only; no measured REELS
+spectrum has been checked yet.
+

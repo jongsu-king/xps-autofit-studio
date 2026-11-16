@@ -185,7 +185,7 @@ def test_kraut_inputs(tmp_path):
     assert parse_value("-0.25+/-0.01") == Value(-0.25, 0.01)
     with pytest.raises(BandOffsetError, match="neither"):
         parse_value("Cu 2p")
-    with pytest.raises(BandOffsetError, match="not a number"):
+    with pytest.raises(BandOffsetError, match="neither a number nor a reels JSON"):
         kraut_offset(100, 1, 200, 1, 100, 200, a_gap="wide")
     with pytest.raises(BandOffsetError, match="below the VBM"):
         kraut_offset(1.0, 2.0, 200, 1, 100, 200)

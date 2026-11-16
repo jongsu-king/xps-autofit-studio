@@ -288,8 +288,8 @@ def test_ups_and_band_offset_in_the_app(window, app, data_dir, tmp_path):
     dlg.set_value("b_core", "1021.90+-0.02")
     dlg.set_value("b_vbm", "2.90+-0.03")
     dlg.set_value("interface_b", "1021.70")
-    dlg.a_gap.setText("2.1")
-    dlg.b_gap.setText("3.3")
+    dlg.set_value("a_gap", "2.1")
+    dlg.set_value("b_gap", "3.3")
     dlg.a_name.setText("Cu2O")
     values = dlg.values()
     assert values["a_core"] == core and values["b_core"] == "1021.90+-0.02"
@@ -302,3 +302,65 @@ def test_ups_and_band_offset_in_the_app(window, app, data_dir, tmp_path):
     assert window.save_band_diagram(tmp_path / "band.svg").read_text().startswith("<?xml")
     assert window.band_offset(**{**values, "b_vbm": "high"}) is None
     assert "neither a number nor a file" in window.log_panel.toPlainText()
+
+
+def test_reels_band_gap_in_the_app(window, app, tmp_path):
+    from xps_autofit.automation.band_offset import Value
+    from xps_autofit.automation.reels import find_reels
+    from xps_autofit.synthetic import synthesize_reels
+
+    spec, _ = synthesize_reels(2.1, 1.0, seed=3, elastic_fwhm=0.6)
+    path = tmp_path / "cu2o_reels.csv"
+    rows = [f"{a:.4f},{int(b)}" for a, b in zip(spec.energy, spec.intensity)]
+    path.write_text("Kinetic Energy (eV),Counts\n" + "\n".join(rows) + "\n", encoding="utf-8")
+    assert window.reels_analysis() is None  # nothing selected
+    assert window.act_reels.shortcut().toString() == "Ctrl+Shift+G"
+    keys = window.load_files([str(path)])
+    window.select_key(keys[0])
+    figure = tmp_path / "gap.png"
+    res = window.reels_analysis(figure=figure)
+    app.processEvents()
+    assert res is not None and abs(res.band_gap - 2.1) < 0.25
+    assert res.band_gap == pytest.approx(find_reels(spec).band_gap, abs=1e-6)
+    assert res.primary_energy == pytest.approx(1000.0, abs=0.01)  # through the BE conversion
+    assert figure.stat().st_size > 10_000
+    assert f"band gap {res.band_gap:.3f}" in window.log_panel.toPlainText()
+    names = [item.name() for item in window.plot.main.listDataItems()]
+    assert names[:3] == ["Raw", "Baseline", "Onset line"]
+    assert names[3].startswith("Threshold fit")
+    # the energy-loss axis increases to the right; other views go back to binding energy
+    assert not window.plot.main.getViewBox().state["xInverted"]
+    assert window.plot._labels[("resid", "bottom")] == "Energy loss (eV)"
+    window.plot.show_spectrum(spec.to_binding(1486.6), "")
+    assert window.plot.main.getViewBox().state["xInverted"]
+    assert window.plot._labels[("resid", "bottom")] == "Binding energy (eV)"
+    assert window.save_reels_figure(tmp_path / "gap.svg").read_text().startswith("<?xml")
+    pdf = window.export_report(tmp_path / "reels_report.pdf")  # summary + one REELS page
+    raw = pdf.read_bytes()
+    assert raw.count(b"/Type /Page") - raw.count(b"/Type /Pages") == 2
+    menu = window.menuBar().actions()[2].menu().actions()
+    assert window.act_reels in menu and window.act_reels_figure in menu
+    # the gaps are offered for the conduction-band offset
+    gaps = window.gap_choices()
+    assert [v.value for _t, v in gaps] == [res.band_gap, res.threshold.band_gap]
+    assert all(isinstance(v, Value) for _t, v in gaps)
+    dlg = window.band_offset_dialog()
+    assert dlg.boxes["a_gap"].count() == 2
+    dlg.set_value("a_gap", gaps[0][0])
+    for key, text in (
+        ("a_core", "932.40"),
+        ("a_vbm", "0.40"),
+        ("b_core", "1021.90"),
+        ("b_vbm", "2.60"),
+        ("interface_a", "932.55"),
+        ("interface_b", "1021.75"),
+    ):
+        dlg.set_value(key, text)
+    values = dlg.values()
+    assert values["a_gap"] == gaps[0][1] and values["b_gap"] is None
+    dlg.set_value("b_gap", "3.3")
+    offset = window.band_offset(**dlg.values())
+    assert offset is not None and offset.a.gap == gaps[0][1]
+    assert offset.conduction_offset == pytest.approx(offset.valence_offset + res.band_gap - 3.3)
+    window.remove_current_spectrum()
+    assert keys[0] not in window.reels_results

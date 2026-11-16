@@ -163,6 +163,8 @@ class SpectrumPlot(QWidget):
         self._marks: list[pg.InfiniteLine] = []
         self._mark_spec: list[tuple[str, float]] = []
         self._spectrum: Spectrum | None = None
+        self._loss_axis = False
+        """The REELS view shows energy loss increasing to the right."""
         self._view_x: np.ndarray | None = None
         """Energy axis of the comparison view (``None`` outside it)."""
         self._last: tuple[str, tuple[Any, ...], dict[str, Any]] | None = None
@@ -264,6 +266,12 @@ class SpectrumPlot(QWidget):
             self.centerDragged.emit(str(label), float(line.value()))
 
     def _reset(self) -> None:
+        if self._loss_axis:
+            # back from the REELS view to the binding-energy axis
+            self._loss_axis = False
+            for p in (self.main, self.resid):
+                p.invertX(True)
+            self._set_label("resid", "bottom", "Binding energy (eV)")
         for line in self._lines.values():
             with contextlib.suppress(RuntimeError, TypeError):  # already disconnected
                 line.sigPositionChangeFinished.disconnect(self._line_released)
@@ -407,6 +415,50 @@ class SpectrumPlot(QWidget):
         self.set_title(title)
         self._set_label("main", "left", f"Intensity ({spectrum.intensity_unit})")
         self._fit_view(spectrum.energy)
+
+    def show_reels(self, result: Any, title: str = "") -> None:
+        """The onset of a REELS loss spectrum (spectrum minus the mirrored elastic peak)
+        on the energy-loss axis, increasing to the right, with the baseline and onset
+        lines, the band gap and the threshold fit of a
+        :class:`~xps_autofit.automation.reels.REELSResult`."""
+        from ..export.plots import reels_onset_window
+
+        self._last = ("show_reels", (result, title), {})
+        self._reset()
+        for p in (self.main, self.resid):
+            p.invertX(False)
+        self._loss_axis = True
+        lo, hi = reels_onset_window(result)
+        d = result.loss
+        keep = (d >= lo) & (d <= hi)
+        x, y = d[keep], result.residual[keep]
+        self._view_x = None
+        self._spectrum = Spectrum(x, y, name=result.spectrum_name)
+        self._draw_raw(x, y)
+        self._edge_overlay(
+            result.edge,
+            result.baseline,
+            result.band_gap,
+            f"Eg {result.band_gap:.2f} eV",
+            edge_name="Onset line",
+            position=0.8,
+        )
+        t = result.threshold
+        if t is not None:
+            self.main.plot(
+                t.curve_loss,
+                t.curve,
+                pen=pg.mkPen(self._series_color(2), width=2, style=Qt.PenStyle.DashLine),
+                name=f"Threshold fit {t.band_gap:.2f} eV (n = {t.exponent:.2f})",
+            )
+        self.set_title(title)
+        self._set_label(
+            "main",
+            "left",
+            "Intensity - elastic tail" if result.background == "mirror" else "Intensity",
+        )
+        self._set_label("resid", "bottom", "Energy loss (eV)")
+        self._fit_view(x)
 
     def _edge_overlay(
         self,

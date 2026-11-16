@@ -16,7 +16,8 @@ AUTO = "auto"
 AUTO_BACKGROUNDS = ("shirley", "tougaard", "linear")
 AUTO_SHAPES = ("voigt", "pseudo_voigt")
 OPTIMIZERS = ("leastsq", "global")
-REPORTS = (None, "auger_max", "vbm", "ups")
+REPORTS = (None, "auger_max", "vbm", "ups", "reels")
+REELS_BACKGROUNDS = ("auto", "mirror", "none")
 """What a report-only region (``fit: false``) reports."""
 
 
@@ -151,7 +152,9 @@ class RegionSpec:
     ``"vbm"``: report the valence-band maximum by linear extrapolation of the leading
     edge (:func:`~xps_autofit.automation.valence_band.find_vb_edge`); ``"ups"``: report
     the work function from the secondary-electron cutoff and the ionization energy
-    (:func:`~xps_autofit.automation.ups.find_ups`)."""
+    (:func:`~xps_autofit.automation.ups.find_ups`); ``"reels"``: report the band gap
+    from the onset of a REELS loss spectrum
+    (:func:`~xps_autofit.automation.reels.find_reels`)."""
     vbm_edge_window: tuple[float, float] = (0.2, 0.6)
     """``report: vbm`` / ``ups``: fractions of the rise to the first band maximum fitted
     as the valence edge."""
@@ -159,6 +162,9 @@ class RegionSpec:
     """``report: ups``: photon energy (eV); default the file's, else He I."""
     ups_fermi_level: float = 0.0
     """``report: ups``: the Fermi edge on the axis as read (see ``find_ups``)."""
+    reels_background: str = "auto"
+    """``report: reels``: the elastic tail under the onset, ``auto``, ``mirror`` or
+    ``none`` (see ``find_reels``)."""
     auger_pair: str | None = None
     """Name of the photoelectron region whose main line pairs with this Auger line."""
     notes: str = ""
@@ -187,10 +193,12 @@ class RegionSpec:
             raise ValueError(f"loss must be one of {LOSSES}")
         if self.report not in REPORTS:
             raise ValueError(f"report must be one of {', '.join(r for r in REPORTS if r)}")
-        if self.report in ("vbm", "ups") and self.fit:
+        if self.report in ("vbm", "ups", "reels") and self.fit:
             raise ValueError(f"{self.name}: a 'report: {self.report}' region needs 'fit: false'")
         if self.ups_photon_energy is not None and self.ups_photon_energy <= 0:
             raise ValueError("ups_photon_energy must be positive")
+        if self.reels_background not in REELS_BACKGROUNDS:
+            raise ValueError(f"reels_background must be one of {', '.join(REELS_BACKGROUNDS)}")
         lo_f, hi_f = self.vbm_edge_window
         if not 0.0 <= lo_f < hi_f <= 1.0:
             raise ValueError("vbm_edge_window needs 0 <= low < high <= 1")
@@ -293,6 +301,7 @@ class RegionSpec:
                 if self.report == "ups"
                 else {}
             ),
+            **({"reels_background": self.reels_background} if self.report == "reels" else {}),
             "auger_pair": self.auger_pair,
             "notes": self.notes,
         }
@@ -353,6 +362,7 @@ class RegionSpec:
                 float(d["ups_photon_energy"]) if d.get("ups_photon_energy") is not None else None
             ),
             ups_fermi_level=float(d.get("ups_fermi_level") or 0.0),
+            reels_background=str(d.get("reels_background") or "auto"),
             auger_pair=d.get("auger_pair"),
             notes=str(d.get("notes", "")),
         )

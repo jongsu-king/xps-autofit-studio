@@ -38,6 +38,7 @@ from ..automation.edges import EdgeError
 from ..automation.identify import Identification, identify_elements
 from ..automation.model_selection import select_model
 from ..automation.peak_detection import residual_peak
+from ..automation.reels import REELSError, REELSResult, find_reels
 from ..automation.series import composition_series, series_origin_columns
 from ..automation.suggest import suggest_recipe
 from ..automation.survey_quant import SurveyQuant, quantify_survey
@@ -174,6 +175,7 @@ class MainWindow(QMainWindow):
         self.survey_quant: dict[str, SurveyQuant] = {}
         self.vb_edges: dict[str, VBEdge] = {}
         self.ups_results: dict[str, UPSResult] = {}
+        self.reels_results: dict[str, REELSResult] = {}
         self.band_offset_result: BandOffset | None = None
         """Valence-band edges found with Analysis > Valence-band edge, by spectrum key."""
         """Survey composition estimates by spectrum key (filled by IDENTIFY)."""
@@ -438,6 +440,16 @@ class MainWindow(QMainWindow):
         self.act_ups_figure = QAction("Save UPS figure…", self)
         self.act_ups_figure.setToolTip("The cutoff and valence-edge panels (PNG, SVG or PDF)")
         self.act_ups_figure.triggered.connect(self.save_ups_figure_dialog)
+        self.act_reels = QAction("REELS: band gap…", self)
+        self.act_reels.setShortcut("Ctrl+Shift+G")
+        self.act_reels.setToolTip(
+            "Band gap of the selected REELS spectrum: the onset of the loss spectrum after "
+            "the mirrored elastic peak, by linear extrapolation and by a threshold fit"
+        )
+        self.act_reels.triggered.connect(lambda: self.reels_analysis())
+        self.act_reels_figure = QAction("Save REELS figure…", self)
+        self.act_reels_figure.setToolTip("The loss spectrum and the onset panels (PNG, SVG or PDF)")
+        self.act_reels_figure.triggered.connect(self.save_reels_figure_dialog)
         self.act_band_offset = QAction("Band offset (Kraut)…", self)
         self.act_band_offset.setToolTip(
             "Valence- and conduction-band offsets of a heterojunction from the core levels "
@@ -527,6 +539,8 @@ class MainWindow(QMainWindow):
             self.act_vbm_figure,
             self.act_ups,
             self.act_ups_figure,
+            self.act_reels,
+            self.act_reels_figure,
             self.act_band_offset,
             self.act_band_diagram,
             self.act_series,
@@ -1217,6 +1231,7 @@ class MainWindow(QMainWindow):
         self.survey_quant.pop(key, None)
         self.vb_edges.pop(key, None)
         self.ups_results.pop(key, None)
+        self.reels_results.pop(key, None)
         self._current_key = None
         self.plot.show_spectrum(item.spectrum, "")
         self.components.show_result(None)
@@ -2052,6 +2067,98 @@ class MainWindow(QMainWindow):
         self.log(f"UPS figure: {p}")
         return p
 
+    def reels_analysis(
+        self, background: str = "auto", figure: str | Path | None = None
+    ) -> REELSResult | None:
+        """Band gap of the selected REELS spectrum
+        (:func:`~xps_autofit.automation.reels.find_reels`); the plot shows the onset on
+        the energy-loss axis with its lines and the threshold fit."""
+        cur = self.current()
+        if cur is None:
+            self.log("select a REELS spectrum first")
+            return None
+        key, item = cur
+        try:
+            res = find_reels(item.spectrum, background=background)
+        except (REELSError, ValueError) as exc:
+            self.log(f"{item.display_name}: no band gap ({exc})")
+            return None
+        self.reels_results[key] = res
+        self.plot.show_reels(res, f"{item.display_name} - REELS")
+        first, *rest = res.describe()
+        self.log(f"{item.display_name}: {first}")
+        for line in rest + res.notes:
+            self.log(f"  {line}")
+        status = f"Eg {res.band_gap:.2f} eV"
+        if res.threshold is not None:
+            status += f" (threshold fit {res.threshold.band_gap:.2f} eV)"
+        self.statusBar().showMessage(status, 8000)
+        if figure is not None:
+            self.save_reels_figure(figure)
+        return res
+
+    def save_reels_figure_dialog(self) -> None:
+        cur = self.current()
+        if cur is None:
+            self.log("select a REELS spectrum first")
+            return
+        default = Path(str(self.settings_store.value("export_dir", str(Path.home()))))
+        name = default / f"{Path(cur[1].path).stem}_reels.png"
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save REELS figure", str(name), "Images (*.png *.svg *.pdf)"
+        )
+        if path:
+            self.save_reels_figure(path)
+
+    def save_reels_figure(self, path: str | Path) -> Path | None:
+        """The selected spectrum's REELS figure (read with the defaults first when it
+        has not been); the format follows the extension (PNG if none)."""
+        cur = self.current()
+        if cur is None:
+            self.log("select a REELS spectrum first")
+            return None
+        key, item = cur
+        res = self.reels_results.get(key)
+        if res is None:
+            res = self.reels_analysis()
+        if res is None:
+            return None
+        from ..export.plots import plot_reels
+
+        p = Path(path)
+        if p.suffix.lower() not in (".png", ".svg", ".pdf"):
+            p = p.with_suffix(".png")
+        plot_reels(res, p, title=item.display_name)
+        self.settings_store.setValue("export_dir", str(p.parent))
+        self.log(f"REELS figure: {p}")
+        return p
+
+    def gap_choices(self) -> list[tuple[str, Value]]:
+        """Band gaps read in the app (REELS action): the linear onset and the threshold
+        fit of each."""
+        out: list[tuple[str, Value]] = []
+        for key, res in self.reels_results.items():
+            item = self.session.items.get(key)
+            if item is None:
+                continue
+            err = f" ± {res.band_gap_err:.3f}" if res.band_gap_err is not None else ""
+            out.append(
+                (
+                    f"{item.display_name}: REELS gap {res.band_gap:.3f}{err} eV",
+                    Value(res.band_gap, res.band_gap_err, item.display_name),
+                )
+            )
+            t = res.threshold
+            if t is not None:
+                e2 = f" ± {t.band_gap_err:.3f}" if t.band_gap_err is not None else ""
+                out.append(
+                    (
+                        f"{item.display_name}: REELS threshold fit {t.band_gap:.3f}{e2} eV",
+                        Value(t.band_gap, t.band_gap_err, f"{item.display_name} (fit)"),
+                    )
+                )
+        return out
+
     def core_level_choices(self) -> list[tuple[str, Value]]:
         """Centres of every fitted component in the session, for the band-offset dialog."""
         out: list[tuple[str, Value]] = []
@@ -2083,7 +2190,9 @@ class MainWindow(QMainWindow):
 
     def band_offset_dialog(self) -> BandOffsetDialog:
         """Analysis > Band offset (Kraut)…: pick or type the six values (and the gaps)."""
-        dlg = BandOffsetDialog(self.core_level_choices(), self.vbm_choices(), self)
+        dlg = BandOffsetDialog(
+            self.core_level_choices(), self.vbm_choices(), self.gap_choices(), self
+        )
         if not self.runner.synchronous and dlg.exec() == QDialog.DialogCode.Accepted:
             self.band_offset(**dlg.values())
         return dlg
@@ -2506,7 +2615,7 @@ class MainWindow(QMainWindow):
 
     def export_report(self, path: str | Path) -> Path | None:
         """PDF of the current file: every fitted region of it and its composition."""
-        from ..export.report import ReportRegion, ReportUPS, ReportVB, write_report
+        from ..export.report import ReportREELS, ReportRegion, ReportUPS, ReportVB, write_report
 
         cur = self.current()
         if cur is None:
@@ -2528,6 +2637,11 @@ class MainWindow(QMainWindow):
             ReportUPS("UPS", self.ups_results[k], self.session.items[k].display_name)
             for k in self.session.siblings(key)
             if k in self.ups_results
+        ]
+        reels = [
+            ReportREELS("REELS", self.reels_results[k], self.session.items[k].display_name)
+            for k in self.session.siblings(key)
+            if k in self.reels_results
         ]
         for k in self.session.siblings(key):
             st = self.session.results.get(k)
@@ -2553,7 +2667,7 @@ class MainWindow(QMainWindow):
                     assignments=assignments,
                 )
             )
-        if not regions and not bands and not ups:
+        if not regions and not bands and not ups and not reels:
             self.log("nothing to report: fit the regions of this file first")
             return None
         recipe = self.session.recipe
@@ -2569,10 +2683,12 @@ class MainWindow(QMainWindow):
             recipe=recipe.name if recipe is not None else "manual settings",
             valence_bands=bands,
             ups=ups,
+            reels=reels,
         )
         self.settings_store.setValue("export_dir", str(p.parent))
         extra = f", {len(bands)} valence band(s)" if bands else ""
         extra += f", {len(ups)} UPS reading(s)" if ups else ""
+        extra += f", {len(reels)} REELS band gap(s)" if reels else ""
         self.log(f"report: {p} ({len(regions)} region(s){extra})")
         return p
 

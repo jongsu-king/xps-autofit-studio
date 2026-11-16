@@ -75,9 +75,9 @@ If this saves you an afternoon, a star on the repository helps other XPS users f
 | **Survey identification** | 62 elements, 164 lines (photoelectron and Auger); confidence, matched/missing lines, ambiguities, charge-shift correction; a rough composition from the survey itself (`identify --quantify`); `suggest` turns the result into a recipe (regions around the measured lines, database doublets, Scofield RSFs, C 1s charge reference) |
 | **Quantification** | Relative composition from RSFs (Scofield table or recipe values), optional escape-depth / transmission exponents, `NOT_CALCULABLE` when a factor is missing, modified Auger parameter for Cu; composition series over many samples (depth profiles, ageing series) as a table, a figure and an Origin file; instrument RSF libraries (CSV / YAML, `--rsf-library`) with the source of every factor recorded |
 | **Valence band** | Valence-band maximum by linear extrapolation of the leading edge onto the baseline, automatic or explicit windows, standard error and window sensitivity, Origin-style figure (`xps-autofit vbm`, *Analysis > Valence-band edge* in the app, `report: vbm` regions in recipes and batch runs) |
-| **UPS and band alignment** | Work function from the secondary-electron cutoff and ionization energy from the valence edge (He I / He II or any photon energy, biased samples referenced to the Fermi edge, inflection point alongside; `xps-autofit ups`, *Analysis > UPS* in the app, `report: ups` regions); heterojunction valence- and conduction-band offsets by Kraut's method with error propagation, alignment type and a band diagram, from typed values, fitted components and VBMs (`xps-autofit band-offset`, *Analysis > Band offset* in the app) |
+| **UPS and band alignment** | Work function from the secondary-electron cutoff and ionization energy from the valence edge (He I / He II or any photon energy, biased samples referenced to the Fermi edge, inflection point alongside; `xps-autofit ups`, *Analysis > UPS* in the app, `report: ups` regions); band gap from the onset of a REELS loss spectrum (mirrored elastic peak subtracted, linear extrapolation with a resolution-aware threshold fit alongside; `xps-autofit reels`, *Analysis > REELS* in the app, `report: reels` regions); heterojunction valence- and conduction-band offsets by Kraut's method with error propagation, alignment type and a band diagram, from typed values, fitted components, VBMs and REELS gaps (`xps-autofit band-offset`, *Analysis > Band offset* in the app) |
 | **Outputs** | CSV, XLSX, JSON project, PNG/SVG/PDF figures in an Origin-style publication look (or the classic look), CSV that OriginLab Origin opens as a labelled workbook (`--formats origin`, *Export for Origin* in the app, opened in Origin when it is installed), a PDF report per file (summary, composition, one page per region; `--formats report`), per-run summaries; `verify` reproduces a project |
-| **Desktop app** | Instrument-style PySide6/PyQtGraph window in a dark or light theme: sample tree, live plot with draggable centre lines (Origin-style publication look or a theme-following instrument style), settings panel, Components / Models / Diagnostics / Composition tabs, FIT ALL, charge alignment, undo/redo, editable titles and names, comparison view (overlay, normalise, stack), fixable centres and widths per component, links between components (right-click), chemical-state suggestions per component, plot options (title, labels, fonts, ranges), "save settings as recipe", bootstrap, batch, export, PDF report, element identification with recipe suggestion, valence-band maximum, UPS work function and ionization energy, band offsets (Kraut), session files, update notice |
+| **Desktop app** | Instrument-style PySide6/PyQtGraph window in a dark or light theme: sample tree, live plot with draggable centre lines (Origin-style publication look or a theme-following instrument style), settings panel, Components / Models / Diagnostics / Composition tabs, FIT ALL, charge alignment, undo/redo, editable titles and names, comparison view (overlay, normalise, stack), fixable centres and widths per component, links between components (right-click), chemical-state suggestions per component, plot options (title, labels, fonts, ranges), "save settings as recipe", bootstrap, batch, export, PDF report, element identification with recipe suggestion, valence-band maximum, UPS work function and ionization energy, REELS band gap, band offsets (Kraut), session files, update notice |
 | **Installers** | Windows setup + zip, macOS DMG (Apple Silicon), Debian/Ubuntu `.deb` + tar.gz, built and smoke-tested on every release |
 
 ## Install
@@ -163,11 +163,14 @@ xps-autofit vbm vb.csv --plot results
 # UPS: work function (secondary-electron cutoff) and ionization energy, He I
 xps-autofit ups film_ups.csv --plot results
 
-# Band offsets of Cu2O/ZnO by Kraut's method (values, fit files or vbm/ups JSON)
+# REELS: band gap from the loss onset (JSON for band-offset --a-gap)
+xps-autofit reels cu2o_reels.csv --plot results --json > cu2o_gap.json
+
+# Band offsets of Cu2O/ZnO by Kraut's method (values, fit files, vbm/ups/reels JSON)
 xps-autofit band-offset --a-core cu2o_thick.json:"Cu(I)" --a-vbm 0.30+-0.03 \
     --b-core 1021.90+-0.02 --b-vbm 2.90+-0.03 \
     --interface-a-core 932.60+-0.02 --interface-b-core 1021.70+-0.02 \
-    --a-gap 2.1 --b-gap 3.3 --a-name Cu2O --b-name ZnO --plot band.png
+    --a-gap cu2o_gap.json --b-gap 3.3 --a-name Cu2O --b-name ZnO --plot band.png
 
 # Is there a newer release?
 xps-autofit update-check
@@ -306,12 +309,13 @@ reduced chi-square and grade, the composition with the source of each RSF) and o
 page per fitted region (figure, component table with suggested chemical states,
 selection notes); `report: vbm` regions add a valence-band table to the summary page
 and a page per VBM with its figure, `report: ups` regions a UPS table and a page per
-reading.
+reading, `report: reels` regions a REELS table and a page per band gap.
 
 Per run: `summary_regions.csv` (with `grade`, `quality_score`, `durbin_watson`,
 `max_correlation`; `vbm_eV` and its error for `report: vbm` regions,
 `ups_work_function_eV`, `ups_ionization_energy_eV` and their errors for `report: ups`
-regions),
+regions, `reels_band_gap_eV`, `reels_band_gap_fit_eV` and the onset exponent for
+`report: reels` regions),
 `summary_components.csv`, `summary_quantification.csv` (and
 `summary.xlsx`). When two or more files have a composition: `summary_series.csv`
 (one row per file in natural name order, one atomic-percent column per element)
@@ -401,6 +405,13 @@ software. Readers for additional formats can be registered with
   `report: ups` region and the PDF report) and Kraut band offsets (hand calculation,
   error propagation, alignment types, values from fit and VBM files, the app's
   dialog, band diagram)
+- REELS band gaps on synthetic loss spectra (onsets rising as `u^0.5`, `u`, `u^1.5`
+  under a Drude plasmon, elastic peaks of 0.5-1.2 eV, gaps 1.5-5.5 eV: the linear
+  onset reads 0.1-0.5 eV low for bending onsets, the threshold fit within about 0.2
+  eV for elastic peaks up to 0.8 eV wide, the bias table in `docs/algorithm.md`;
+  kinetic, binding and loss axes, short gain sides, fixed windows, command line,
+  gaps from `reels` JSON in Kraut offsets, the app, a batch with a `report: reels`
+  region and the PDF report)
 - links between components (offset, ratio and widths followed exactly or within a
   tolerance, error propagation, cycles and unknown targets refused, recipe and
   project round trips, renames, the component table, the app's context menu) and a
@@ -413,7 +424,7 @@ software. Readers for additional formats can be registered with
 - the desktop application headless (fits, drag refit, bootstrap, identification,
   update notice, settings round trips)
 
-Run `pytest` to execute them (293 tests, about eight minutes). Comparisons with real instrument
+Run `pytest` to execute them (303 tests, about eight minutes). Comparisons with real instrument
 data and with other programs are part of the v1.0 plan and have not been done yet;
 if you can share measured spectra for that, please open a discussion.
 
@@ -427,7 +438,7 @@ if you can share measured spectra for that, please open a discussion.
 | 3 | v0.4.0 | Robust loss and spike mask, parameter correlations, quality grade, survey element identification, update notice |
 | 3 | v0.5.0 | Composition tab, charge alignment, FIT ALL, undo/redo, comparison view with stacked series, bounded active background, GL product line, energy-dependent quantification correction |
 | 3 | v0.6.0 | Session files, recipe suggestion from a survey, Origin-style figures and plot, Origin export, parameter locks, plot options, automatic installation of updates, Intel Mac build (this release) |
-| 3 | v0.7.0 | Survey composition, composition series (depth profiles, sample series), instrument RSF libraries, chemical-state suggestions in the app, polymer Tougaard cross-section, PDF report, links between components, valence-band maximum, UPS work function and ionization energy, Kraut band offsets (on `main`) |
+| 3 | v0.7.0 | Survey composition, composition series (depth profiles, sample series), instrument RSF libraries, chemical-state suggestions in the app, polymer Tougaard cross-section, PDF report, links between components, valence-band maximum, UPS work function and ionization energy, REELS band gap, Kraut band offsets (on `main`) |
 | 4 | v1.0.0 | Validation against measured data and other software |
 | 5 | v2.0 | PCA / multivariate analysis, large batches, model recommendation |
 
@@ -454,7 +465,8 @@ XPS 스펙트럼(CSV·TXT·VAMAS·엑셀 .xlsx)을 불러와 배경 제거(Linea
 선택), 서베이 스펙트럼의 원소 식별과 서베이만으로 구한 대략적 조성, 여러 시료(깊이
 프로파일·시료 시리즈)의 조성 표와 그래프, CasaXPS식 GL(p) 곱 선형, 논문용 그림과
 파일별 PDF 보고서, 가전자대 끝 외삽으로 구하는 가전자대 최대(VBM), UPS 2차 전자
-차단 끝에서 읽는 일함수와 이온화 에너지, Kraut 방법으로 계산하는 이종접합의 띠
+차단 끝에서 읽는 일함수와 이온화 에너지, REELS 손실 스펙트럼의 시작점에서 읽는 띠틈(탄성
+피크 거울상 차감, 선형 외삽과 분해능을 반영한 문턱 피팅), Kraut 방법으로 계산하는 이종접합의 띠
 어긋남(가전자대·전도대, 정렬 유형, 띠 정렬 그림), 재현 가능한 프로젝트 파일 저장까지 명령 한 줄로 수행하는 도구입니다. 같은
 레시피를 여러 시료에 적용해 피크 수를 임의로 늘리지 않고 비교할 수 있습니다.
 `xps-autofit gui`는 계측 장비 소프트웨어 형태의 데스크톱 화면(다크·라이트

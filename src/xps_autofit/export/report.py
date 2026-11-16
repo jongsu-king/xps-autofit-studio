@@ -32,6 +32,7 @@ from .plots import (  # noqa: E402
     _check_style,
     _rc,
     draw_fit,
+    draw_reels,
     draw_ups,
     draw_vb_edge,
     origin_font_family,
@@ -39,6 +40,7 @@ from .plots import (  # noqa: E402
 )
 
 if TYPE_CHECKING:
+    from ..automation.reels import REELSResult
     from ..automation.ups import UPSResult
     from ..automation.valence_band import VBEdge
     from ..core.spectrum import Spectrum
@@ -79,6 +81,33 @@ class ReportUPS:
     name: str
     result: UPSResult
     spectrum_name: str = ""
+
+
+@dataclass
+class ReportREELS:
+    """One REELS band gap of the sample (``report: reels`` or the app's action)."""
+
+    name: str
+    result: REELSResult
+    spectrum_name: str = ""
+
+
+def reels_rows(readings: Sequence[ReportREELS]) -> list[list[str]]:
+    rows = []
+    for g in readings:
+        r = g.result
+        t = r.threshold
+        rows.append(
+            [
+                g.name,
+                value_with_error(r.band_gap, r.band_gap_err),
+                "-" if t is None else value_with_error(t.band_gap, t.band_gap_err),
+                "-" if t is None else f"{t.exponent:.2f}",
+                f"{r.elastic_fwhm:.2f}",
+                "-" if r.loss_maximum is None else f"{r.loss_maximum:.1f}",
+            ]
+        )
+    return rows
 
 
 def ups_rows(readings: Sequence[ReportUPS]) -> list[list[str]]:
@@ -216,9 +245,10 @@ def write_report(
     style: str = DEFAULT_FIGURE_STYLE,
     valence_bands: Sequence[ReportVB] = (),
     ups: Sequence[ReportUPS] = (),
+    reels: Sequence[ReportREELS] = (),
 ) -> Path:
     """Write the PDF and return its path: one summary page, one page per fitted region,
-    one per valence-band maximum and one per UPS reading."""
+    one per valence-band maximum, one per UPS reading and one per REELS band gap."""
     _check_style(style)
     p = Path(path)
     family = origin_font_family() if style == "origin" else None
@@ -298,6 +328,34 @@ def write_report(
                 y4 - 0.03 - h4,
                 "Work function = h nu - secondary-electron cutoff; ionization energy = h nu - "
                 "(cutoff - VBM); binding energies referenced to the Fermi level.",
+                fontsize=7,
+                **font,
+            )
+            y2, h2 = y4 + 0.03, h4 + 0.05
+        if reels:
+            y5 = y2 - 0.013 - h2 - 0.09
+            fig.text(0.07, y5, "REELS", fontsize=11, weight="bold", **font)
+            grows = reels_rows(reels)
+            h5 = _table_height(len(grows))
+            ax = fig.add_axes((0.07, y5 - 0.013 - h5, 0.86, h5))
+            _table(
+                ax,
+                [
+                    "Region",
+                    "Band gap (eV)",
+                    "Threshold fit",
+                    "Exponent",
+                    "Elastic FWHM",
+                    "Loss max",
+                ],
+                grows,
+                font,
+            )
+            fig.text(
+                0.07,
+                y5 - 0.03 - h5,
+                "Band gap: linear extrapolation of the loss onset after the mirrored elastic peak; "
+                "threshold fit: power-law onset convolved with the elastic peak.",
                 fontsize=7,
                 **font,
             )
@@ -396,6 +454,21 @@ def write_report(
                     f"energy {value_with_error(ur.ionization_energy, ur.ionization_energy_err)} eV"
                 )
             lines += [n for n in ur.notes if n]
+            text = "\n".join(textwrap.fill(line, 110) for line in lines)
+            fig.text(0.1, 0.53, text, fontsize=8, va="top", **font)
+            pdf.savefig(fig)
+            plt.close(fig)
+        # ---- one page per REELS band gap
+        for g in reels:
+            fig = plt.figure(figsize=A4)
+            ax_all = fig.add_axes((0.1, 0.6, 0.38, 0.32))
+            ax_on = fig.add_axes((0.57, 0.6, 0.38, 0.32))
+            draw_reels(fig, ax_all, ax_on, g.result, "", style)
+            fig.text(
+                0.1, 0.95, _page_title(g.spectrum_name, g.name), fontsize=12, weight="bold", **font
+            )
+            gr = g.result
+            lines = gr.describe() + [n for n in gr.notes if n]
             text = "\n".join(textwrap.fill(line, 110) for line in lines)
             fig.text(0.1, 0.53, text, fontsize=8, va="top", **font)
             pdf.savefig(fig)

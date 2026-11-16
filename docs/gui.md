@@ -83,7 +83,8 @@ AMBIGUOUS / NEEDS REVIEW / FAILED / MANUAL FIT).
    (including the suggested chemical state) and the selection notes. Valence-band
    maxima found with *Analysis > Valence-band edge* on spectra of the file add a
    table to the first page and one page each with the figure; UPS readings
-   (*Analysis > UPS*) add a UPS table and a two-panel page each.
+   (*Analysis > UPS*) and REELS band gaps (*Analysis > REELS*) add a table and a
+   two-panel page each.
    **Save plot image…** (Ctrl+Shift+S) saves the live view as PNG; **Copy table**
    (Ctrl+Shift+C, or Ctrl+C inside a table) puts the current table on the clipboard
    as tab-separated text for a spreadsheet.
@@ -171,18 +172,35 @@ the same from the command line and in batch runs.
 
 ![Work function and ionization energy of a synthetic P3HT UPS spectrum](images/gui_ups.png)
 
+## REELS: band gap
+
+**Analysis > REELS: band gap…** (Ctrl+Shift+G) reads the band gap of the selected
+REELS spectrum from the onset of its loss spectrum (`algorithm.md`, section 16): the
+elastic peak's gain side, mirrored, removes its tail; a line through the onset meets
+the level of the gap (linear extrapolation), and a threshold fit with the measured
+elastic peak as the resolution is given alongside. The plot switches to the
+energy-loss axis, increasing to the right, and shows the onset after the subtraction
+with the level, the onset line, the gap and the threshold fit; other views return
+to the binding-energy axis. The log gives both gaps, the exponent of the onset, the
+elastic FWHM, the beam energy and the notes (a curved onset, a gap near the
+resolution limit). **Save REELS figure…** writes the loss spectrum on a log scale
+with the mirrored elastic peak next to the onset panel; `xps-autofit reels` and
+`report: reels` recipe regions do the same from the command line and in batch runs.
+
+![Band gap of a synthetic Cu2O-like REELS spectrum](images/gui_reels.png)
+
 ## Band offset (Kraut)
 
 **Analysis > Band offset (Kraut)…** computes the valence-band offset of a
 heterojunction A/B from the core level and VBM of a thick film of each and both core
 levels at the interface (`algorithm.md`, section 15). Each box lists the fitted
-component centres (core levels) or the VBMs found in the session (VBM and UPS
-actions) and also takes a typed value such as `932.40+-0.02`; with both band gaps
-the conduction-band offset and the alignment type (straddling, staggered, broken
-gap) follow. The result goes to the log; **Save band diagram…** writes the band
+component centres (core levels), the VBMs found in the session (VBM and UPS
+actions) or the REELS band gaps (linear onset and threshold fit) and also takes a
+typed value such as `932.40+-0.02`; with both band gaps the conduction-band offset
+and the alignment type (straddling, staggered, broken gap) follow. The result goes to the log; **Save band diagram…** writes the band
 edges of both materials on one energy scale with the offsets marked.
 `xps-autofit band-offset` takes the same values, or project files of fits and the
-JSON of `vbm --json` / `ups --json`.
+JSON of `vbm --json` / `ups --json` (VBMs) and `reels --json` (band gaps).
 
 ## Composition series
 

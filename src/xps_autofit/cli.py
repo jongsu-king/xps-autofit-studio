@@ -316,6 +316,58 @@ def build_parser() -> argparse.ArgumentParser:
     )
     pups.add_argument("--json", action="store_true", help="print the results as JSON")
 
+    pre = sub.add_parser(
+        "reels",
+        help="band gap from the onset of a REELS loss spectrum",
+        description="The elastic peak gives the energy-loss axis; its gain side, mirrored, "
+        "removes the elastic tail; a line through the loss onset meets the level of the gap "
+        "(linear extrapolation).  A threshold fit with the measured elastic peak as the "
+        "resolution is reported alongside.",
+    )
+    pre.add_argument("files", nargs="+")
+    pre.add_argument(
+        "--range",
+        nargs=2,
+        type=float,
+        default=None,
+        metavar=("LO", "HI"),
+        help="crop on the axis of the file (must hold the elastic peak)",
+    )
+    pre.add_argument(
+        "--background",
+        choices=("auto", "mirror", "none"),
+        default="auto",
+        help="elastic tail: the mirrored gain side (default when it reaches two FWHM) or none",
+    )
+    pre.add_argument(
+        "--onset-offset",
+        type=float,
+        default=0.3,
+        help="eV between the gap and the start of the onset line",
+    )
+    pre.add_argument("--onset-width", type=float, default=1.0, help="eV of loss on the line")
+    pre.add_argument(
+        "--onset-window",
+        nargs=2,
+        type=float,
+        default=None,
+        metavar=("LO", "HI"),
+        help="fixed energy-loss range of the onset line (eV)",
+    )
+    pre.add_argument(
+        "--baseline",
+        nargs=2,
+        type=float,
+        default=None,
+        metavar=("LO", "HI"),
+        help="energy-loss range of a baseline line instead of the level of the gap (eV)",
+    )
+    pre.add_argument("--no-threshold", action="store_true", help="linear extrapolation only")
+    pre.add_argument(
+        "--plot", default=None, help="folder for a figure per spectrum (<file>_reels.png)"
+    )
+    pre.add_argument("--json", action="store_true", help="print the results as JSON")
+
     pbo = sub.add_parser(
         "band-offset",
         help="heterojunction band offsets from core levels and VBMs (Kraut's method)",
@@ -324,14 +376,19 @@ def build_parser() -> argparse.ArgumentParser:
         "both core levels at the A/B interface.  Each value is a number (932.40, "
         "932.40+-0.02), a project file of a fit with an optional component "
         "(fit.json:Cu(I); the largest component otherwise) for core levels, or the JSON "
-        "of 'vbm --json' / 'ups --json' (FILE[:SPECTRUM]) for VBMs.",
+        "of 'vbm --json' / 'ups --json' (FILE[:SPECTRUM]) for VBMs; a band gap is a "
+        "number or the JSON of 'reels --json'.",
     )
     for side in ("a", "b"):
         pbo.add_argument(
             f"--{side}-core", required=True, help=f"core level of thick {side.upper()}"
         )
         pbo.add_argument(f"--{side}-vbm", required=True, help=f"VBM of thick {side.upper()}")
-        pbo.add_argument(f"--{side}-gap", default=None, help=f"band gap of {side.upper()} (eV)")
+        pbo.add_argument(
+            f"--{side}-gap",
+            default=None,
+            help=f"band gap of {side.upper()} (eV, or reels JSON)",
+        )
         pbo.add_argument(f"--{side}-name", default=side.upper())
     pbo.add_argument("--interface-a-core", required=True, help="core level of A at the interface")
     pbo.add_argument("--interface-b-core", required=True, help="core level of B at the interface")
@@ -823,6 +880,62 @@ def cmd_ups(args: argparse.Namespace) -> int:
     return rc
 
 
+def cmd_reels(args: argparse.Namespace) -> int:
+    import json
+
+    from .automation.reels import REELSError, find_reels
+
+    rc = 0
+    results = []
+    for f in args.files:
+        try:
+            spectra = read_spectra(f)
+        except Exception as exc:
+            print(f"{f}: cannot read ({exc})")
+            rc = 1
+            continue
+        for k, s in enumerate(spectra):
+            try:
+                res = find_reels(
+                    s,
+                    energy_range=tuple(args.range) if args.range else None,
+                    background=args.background,
+                    onset_offset=args.onset_offset,
+                    onset_width=args.onset_width,
+                    onset_window=tuple(args.onset_window) if args.onset_window else None,
+                    baseline_window=tuple(args.baseline) if args.baseline else None,
+                    threshold=not args.no_threshold,
+                )
+            except (REELSError, ValueError) as exc:
+                print(f"{f} {s.name!r}: {exc}")
+                rc = 1
+                continue
+            data = {"file": str(f), **res.to_dict()}
+            if args.plot:
+                from .export.plots import plot_reels
+
+                out = Path(args.plot)
+                out.mkdir(parents=True, exist_ok=True)
+                suffix = f"_{k + 1}" if len(spectra) > 1 else ""
+                target = out / f"{Path(f).stem}{suffix}_reels.png"
+                plot_reels(res, target, title=s.name)
+                data["figure"] = str(target)
+            results.append(data)
+            if args.json:
+                continue
+            first, *rest = res.describe()
+            print(f"{f} {s.name!r}: {first}")
+            for line in rest:
+                print(f"  {line}")
+            for n in res.notes:
+                print(f"  note: {n}")
+            if "figure" in data:
+                print(f"  figure: {data['figure']}")
+    if args.json:
+        print(json.dumps(results, indent=1))
+    return rc
+
+
 def cmd_band_offset(args: argparse.Namespace) -> int:
     import json
 
@@ -906,6 +1019,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_vbm(args)
     if args.command == "ups":
         return cmd_ups(args)
+    if args.command == "reels":
+        return cmd_reels(args)
     if args.command == "band-offset":
         return cmd_band_offset(args)
     if args.command == "update-check":

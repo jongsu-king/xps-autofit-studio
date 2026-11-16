@@ -357,6 +357,81 @@ def synthesize_ups(
     return spec, truth
 
 
+def _pseudo_voigt(x: np.ndarray, fwhm: float, eta: float) -> np.ndarray:
+    g = np.exp(-4.0 * np.log(2.0) * (x / fwhm) ** 2)
+    return (1.0 - eta) * g + eta / (1.0 + 4.0 * (x / fwhm) ** 2)
+
+
+def synthesize_reels(
+    band_gap: float = 3.2,
+    onset_exponent: float = 1.0,
+    seed: int | None = 0,
+    primary_energy: float = 1000.0,
+    lo: float = -5.0,
+    hi: float = 40.0,
+    step: float = 0.05,
+    elastic_fwhm: float = 0.8,
+    lorentz_fraction: float = 0.2,
+    elastic_height: float = 1e5,
+    loss_height: float = 0.1,
+    rise_width: float = 2.5,
+    plasmon_energy: float = 22.0,
+    plasmon_width: float = 7.0,
+    interband: float = 0.25,
+    loss_tail: float = 0.0,
+    baseline: float = 10.0,
+    name: str = "REELS",
+) -> tuple[Spectrum, dict[str, Any]]:
+    """A REELS spectrum on a kinetic-energy axis, energy loss ``lo``-``hi`` eV.
+
+    The single-scattering loss function is ``T(u) (interband + D(Delta) / D_max)`` with
+    the onset ``T(u) = u^n / (u^n + rise_width^n)``, ``u = Delta - band_gap``, ``n =
+    onset_exponent``, and a Drude plasmon ``D``; it is convolved with the elastic peak
+    (pseudo-Voigt, ``elastic_fwhm``, with an optional exponential tail of relative height
+    ``loss_tail`` on the loss side), scaled so its maximum is ``loss_height`` of the
+    elastic peak, and Poisson noise is added.
+    """
+    delta = np.arange(lo, hi + step / 2, step)
+    fine = np.arange(lo - 10.0, hi + 10.0, step / 4)
+    u = np.clip(fine - band_gap, 0.0, None)
+    onset = u**onset_exponent / (u**onset_exponent + rise_width**onset_exponent)
+    ep, gp = plasmon_energy, plasmon_width
+    drude = np.where(fine > 0, ep**2 * gp * fine / ((fine**2 - ep**2) ** 2 + (gp * fine) ** 2), 0)
+    loss = onset * (interband + drude / np.max(drude))
+
+    def elastic(x: np.ndarray) -> np.ndarray:
+        z = _pseudo_voigt(x, elastic_fwhm, lorentz_fraction)
+        if loss_tail:
+            z = z + loss_tail * np.exp(-np.clip(x, 0.0, None) / elastic_fwhm) * (x > 0)
+        return z
+
+    kx = np.arange(-15.0, 15.0 + step / 8, step / 4)
+    kernel = elastic(kx)
+    conv = np.convolve(loss, kernel / kernel.sum(), mode="same")
+    clean = baseline + elastic_height * (
+        elastic(fine) / np.max(elastic(fine)) + loss_height * conv / np.max(conv)
+    )
+    clean = np.interp(delta, fine, clean)
+    rng = np.random.default_rng(seed)
+    y = rng.poisson(np.maximum(clean, 0.0)).astype(float)
+    spec = Spectrum(
+        primary_energy - delta,
+        y,
+        name=name,
+        axis="kinetic",
+        intensity_unit="counts",
+        metadata={"synthetic": True, "reels": True, "primary_energy_eV": primary_energy},
+    )
+    truth = {
+        "band_gap": band_gap,
+        "onset_exponent": onset_exponent,
+        "elastic_fwhm": elastic_fwhm,
+        "primary_energy": primary_energy,
+        "seed": seed,
+    }
+    return spec, truth
+
+
 def example_dataset(out_dir: str | Path, seed: int = 1) -> list[Path]:
     """Write a small example data set in several file formats and a ``truth.json``."""
     out = Path(out_dir)

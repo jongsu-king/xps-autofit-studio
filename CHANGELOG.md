@@ -81,7 +81,7 @@ All notable changes to this project are documented here. The format follows
   `batch` write the VBM of every matching spectrum into `summary_regions.csv`
   (`vbm_eV`, `vbm_err`, `vbm_window_spread_eV`, `vbm_band_maximum_eV`,
   `vbm_edge_eV`) with a figure per file; the app's VBM action uses such a region of
-  the recipe in use. `report` is now checked (`auger_max`, `vbm` or `ups`). The file's PDF
+  the recipe in use. `report` is now checked (`auger_max`, `vbm`, `ups` or `reels`). The file's PDF
   report (`--formats report`, *Export report*) gets a valence-band table on the
   summary page and a page per VBM (`export.plots.draw_vb_edge`). *Analysis > Save VBM
   figure…* in the app writes the figure (PNG, SVG or PDF).
@@ -112,6 +112,25 @@ All notable changes to this project are documented here. The format follows
   band-offset` (`--plot` band diagram, `--json`), *Analysis > Band offset (Kraut)…*
   in the app (boxes list the session's fitted centres and VBMs) and *Save band
   diagram…*; `export.plots.plot_band_alignment` draws the diagram.
+- **REELS band gap** (`automation/reels.py`): the elastic peak gives the energy-loss
+  axis (kinetic, binding or loss axes; the beam energy is reported when the axis tells
+  it); its gain side, mirrored, removes the elastic tail (`background`: `auto`,
+  `mirror`, `none`); the onset is followed back from the loss maximum, and a line
+  through 1 eV of the edge, on the energy grid and the lowest that starts 0.3 eV
+  above the gap it gives, meets the level of the gap (linear extrapolation, standard
+  error, window spread). A threshold fit - a power-law onset convolved with the
+  measured elastic peak - gives a resolution-aware gap and the onset exponent
+  alongside; notes flag a curved onset, a gap near the resolution limit, an
+  asymmetric elastic peak and a short gain side. `xps-autofit reels` (`--plot`,
+  `--json`, fixed `--onset-window` / `--baseline`), *Analysis > REELS: band gap…*
+  (Ctrl+Shift+G, the plot on the energy-loss axis) and *Save REELS figure…* in the
+  app, `report: reels` recipe regions (`reels_background`) with `reels_*` columns in
+  `summary_regions.csv`, a two-panel figure per file and a REELS table and page in
+  the PDF report. Band gaps for Kraut's conduction-band offset can come from `reels
+  --json` files and, in the app, from the session's REELS results. On synthetic
+  spectra (`synthesize_reels`) the linear onset reads 0.1-0.5 eV low for onsets that
+  bend over and the threshold fit lies within about 0.2 eV for elastic peaks up to
+  0.8 eV wide; the bias table is in `docs/algorithm.md` section 16.
 - The linear-extrapolation code behind the VBM is shared in `automation/edges.py`
   (`fit_rising_edge`, mirrored for falling edges); VBM results are unchanged
   (identical output on the synthetic set).

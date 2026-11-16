@@ -28,6 +28,7 @@ from ..core.fitting import FitResult  # noqa: E402
 
 if TYPE_CHECKING:
     from ..automation.band_offset import BandOffset
+    from ..automation.reels import REELSResult
     from ..automation.ups import UPSResult
     from ..automation.valence_band import VBEdge
     from ..core.spectrum import Spectrum
@@ -640,6 +641,155 @@ def plot_ups(
     with plt.rc_context(_rc(style)):
         fig, (ax_cut, ax_vb) = plt.subplots(1, 2, figsize=(9.6, 3.8))
         draw_ups(fig, ax_cut, ax_vb, result, title, style)
+        fig.tight_layout()
+        if path is not None:
+            fig.savefig(path, dpi=dpi, bbox_inches="tight", facecolor=look.surface)
+            plt.close(fig)
+        return fig
+
+
+def reels_onset_window(result: REELSResult) -> tuple[float, float]:
+    """Energy-loss range of the onset panel."""
+    d = result.loss
+    lo = max(float(d[0]), result.band_gap - 2.5, result.elastic_fwhm)
+    hi = min(float(d[-1]), result.edge.hi + 2.5)
+    return lo, hi
+
+
+def _legend(ax: Any, style: str, loc: str) -> None:
+    family = origin_font_family() if style == "origin" else None
+    kwargs: dict[str, Any] = {"loc": loc}
+    if style == "origin":
+        kwargs.update(
+            frameon=True, edgecolor="black", fancybox=False, prop={"family": family, "size": 8}
+        )
+    else:
+        kwargs.update(frameon=False, fontsize=8)
+    ax.legend(**kwargs)
+
+
+def draw_reels(
+    fig: Figure,
+    ax_all: Any,
+    ax_on: Any,
+    result: REELSResult,
+    title: str = "",
+    style: str = DEFAULT_FIGURE_STYLE,
+) -> None:
+    """The loss spectrum with the subtracted elastic tail on a log scale (``ax_all``)
+    and the onset with its lines and the threshold fit (``ax_on``) of
+    :func:`xps_autofit.automation.reels.find_reels`."""
+    _check_style(style)
+    look = _ORIGIN if style == "origin" else _CLASSIC
+    family = origin_font_family() if style == "origin" else None
+    font: dict[str, Any] = {"fontfamily": family} if family else {}
+    fig.patch.set_facecolor(look.surface)
+    d, y = result.loss, result.intensity
+    for ax in (ax_all, ax_on):
+        _style_axes(ax, style, look.surface)
+        if family:
+            ax.tick_params(labelfontfamily=family)
+        ax.set_xlabel("Energy loss (eV)", fontsize=9, color=look.text, **font)
+    ax_all.set_ylabel("Intensity (counts)", fontsize=9, color=look.text, **font)
+    mirrored = result.background == "mirror"
+    ax_on.set_ylabel(
+        "Intensity - elastic tail" if mirrored else "Intensity (counts)",
+        fontsize=9,
+        color=look.text,
+        **font,
+    )
+
+    pos = y > 0
+    ax_all.semilogy(d[pos], y[pos], color=look.raw, lw=0.8, label="Spectrum")
+    if result.background == "mirror":
+        tail = result.elastic_tail
+        show = (d > 0) & (tail > 0)
+        ax_all.semilogy(
+            d[show], tail[show], color=SERIES[1], lw=1.0, ls="--", label="Mirrored elastic peak"
+        )
+    ax_all.axvline(result.band_gap, color=look.text, lw=0.8, ls="--")
+    if result.loss_maximum is not None:
+        ax_all.axvline(result.loss_maximum, color=look.background, lw=0.6, ls=":")
+    beam = f", beam {result.primary_energy:.0f} eV" if result.primary_energy else ""
+    ax_all.set_title(
+        f"{title + ': ' if title else ''}elastic FWHM {result.elastic_fwhm:.2f} eV{beam}",
+        fontsize=10,
+        color=look.text,
+        loc="left",
+        **font,
+    )
+    _legend(ax_all, style, "upper right")
+
+    lo, hi = reels_onset_window(result)
+    keep = (d >= lo) & (d <= hi)
+    r = result.residual
+    ax_on.plot(
+        d[keep],
+        r[keep],
+        "o",
+        ms=2.6,
+        mfc="none" if style == "origin" else look.raw,
+        mec=look.raw,
+        mew=0.6,
+        label="Raw - tail" if mirrored else "Raw",
+    )
+    eg, edge, base = result.band_gap, result.edge, result.baseline
+    xb = np.linspace(lo, eg + 0.3, 40)
+    xe = np.linspace(eg - 0.1, edge.hi + 0.6, 40)
+    ax_on.plot(xb, base(xb), color=SERIES[1], lw=1.3, label="Baseline")
+    ax_on.plot(xe, edge(xe), color=SERIES[0], lw=1.3, label="Onset line")
+    t = result.threshold
+    if t is not None:
+        ax_on.plot(
+            t.curve_loss,
+            t.curve,
+            color=SERIES[2],
+            lw=1.2,
+            ls="--",
+            label=f"Threshold fit (n = {t.exponent:.2f})",
+        )
+        ax_on.axvline(t.band_gap, color=SERIES[2], lw=0.7, ls=":")
+    ax_on.axvline(eg, color=look.text, lw=0.8, ls="--")
+    rk = r[keep]
+    span = float(np.max(rk) - np.min(rk)) or 1.0
+    ax_on.set_ylim(float(np.min(rk)) - 0.05 * span, float(np.max(rk)) + 0.1 * span)
+    ax_on.set_xlim(lo, hi)
+    ax_on.annotate(
+        f"Eg {value_with_error(eg, result.band_gap_err)} eV",
+        (eg, float(base(eg))),
+        xytext=(-10, 30),
+        textcoords="offset points",
+        ha="right",
+        fontsize=8,
+        color=look.text,
+        arrowprops={"arrowstyle": "-", "color": look.text, "lw": 0.6},
+        **font,
+    )
+    gap_txt = f"band gap {value_with_error(eg, result.band_gap_err)} eV"
+    if t is not None:
+        gap_txt += f" (fit {t.band_gap:.2f})"
+    ax_on.set_title(gap_txt, fontsize=10, color=look.text, loc="left", **font)
+    _legend(ax_on, style, "upper left")
+    if style == "origin":
+        for ax in (ax_all, ax_on):
+            ax.xaxis.set_minor_locator(AutoMinorLocator())
+        ax_on.yaxis.set_minor_locator(AutoMinorLocator())
+
+
+def plot_reels(
+    result: REELSResult,
+    path: str | Path | None = None,
+    title: str = "",
+    dpi: int = 200,
+    style: str = DEFAULT_FIGURE_STYLE,
+) -> Figure:
+    """Two panels: the loss spectrum (log scale) with the mirrored elastic peak, and
+    the onset with its lines, the band gap and the threshold fit."""
+    _check_style(style)
+    look = _ORIGIN if style == "origin" else _CLASSIC
+    with plt.rc_context(_rc(style)):
+        fig, (ax_all, ax_on) = plt.subplots(1, 2, figsize=(9.6, 3.8))
+        draw_reels(fig, ax_all, ax_on, result, title, style)
         fig.tight_layout()
         if path is not None:
             fig.savefig(path, dpi=dpi, bbox_inches="tight", facecolor=look.surface)

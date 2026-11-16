@@ -613,14 +613,16 @@ class BandOffsetDialog(QDialog):
     """Core levels and VBMs of two thick films and their interface (Kraut's method).
 
     Each value box lists what the session holds (fitted component centres for core
-    levels, valence-band maxima found in the app for VBMs) and also takes a typed
-    number, ``932.40`` or ``932.40+-0.02``."""
+    levels, valence-band maxima found in the app for VBMs, REELS band gaps for the
+    optional gaps) and also takes a typed number, ``932.40`` or ``932.40+-0.02``."""
 
     FIELDS = (
         ("a_core", "core", "Core level of thick A"),
         ("a_vbm", "vbm", "VBM of thick A"),
+        ("a_gap", "gap", "Band gap of A (optional)"),
         ("b_core", "core", "Core level of thick B"),
         ("b_vbm", "vbm", "VBM of thick B"),
+        ("b_gap", "gap", "Band gap of B (optional)"),
         ("interface_a", "core", "A core level at the interface"),
         ("interface_b", "core", "B core level at the interface"),
     )
@@ -629,39 +631,38 @@ class BandOffsetDialog(QDialog):
         self,
         core_choices: list[tuple[str, Any]],
         vbm_choices: list[tuple[str, Any]],
+        gap_choices: list[tuple[str, Any]] | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Band offset (Kraut)")
         self.a_name, self.b_name = QLineEdit("A"), QLineEdit("B")
-        self.a_gap, self.b_gap = QLineEdit(), QLineEdit()
-        for gap in (self.a_gap, self.b_gap):
-            gap.setPlaceholderText("band gap in eV (optional)")
         self.boxes: dict[str, QComboBox] = {}
         self._choices: dict[str, dict[str, Any]] = {}
         form = QFormLayout()
         form.addRow("Material A", self.a_name)
         form.addRow("Material B", self.b_name)
+        choices = {"core": core_choices, "vbm": vbm_choices, "gap": gap_choices or []}
         for key, kind, caption in self.FIELDS:
             box = QComboBox()
             box.setEditable(True)
             box.setMinimumContentsLength(34)
-            items = core_choices if kind == "core" else vbm_choices
+            items = choices[kind]
             self._choices[key] = dict(items)
             for text, _value in items:
                 box.addItem(text)
             box.setCurrentIndex(-1)
             box.setEditText("")
+            edit = box.lineEdit()
+            if kind == "gap" and edit is not None:
+                edit.setPlaceholderText("band gap in eV (optional)")
             self.boxes[key] = box
             form.addRow(caption, box)
-            if key == "a_vbm":
-                form.addRow("Band gap of A", self.a_gap)
-            if key == "b_vbm":
-                form.addRow("Band gap of B", self.b_gap)
+        self.a_gap, self.b_gap = self.boxes["a_gap"], self.boxes["b_gap"]
         note = QLabel(
             "E_VBM(A) - E_VBM(B) = (C_A - V_A) - (C_B - V_B) - (C_A,int - C_B,int); "
-            "positive: the valence-band maximum of A lies higher.  Pick a fitted component "
-            "or VBM, or type a value such as 932.40+-0.02."
+            "positive: the valence-band maximum of A lies higher.  Pick a fitted component, "
+            "VBM or REELS gap, or type a value such as 932.40+-0.02."
         )
         note.setWordWrap(True)
         buttons = QDialogButtonBox(
@@ -681,11 +682,11 @@ class BandOffsetDialog(QDialog):
         """Keyword arguments of :func:`~xps_autofit.automation.band_offset.kraut_offset`:
         a listed item gives its value, typed text is parsed there."""
         out: dict[str, Any] = {}
-        for key, _kind, _caption in self.FIELDS:
+        for key, kind, _caption in self.FIELDS:
             text = self.boxes[key].currentText().strip()
             out[key] = self._choices[key].get(text, text)
-        out["a_gap"] = self.a_gap.text().strip() or None
-        out["b_gap"] = self.b_gap.text().strip() or None
+            if kind == "gap" and not text:
+                out[key] = None
         out["a_name"] = self.a_name.text().strip() or "A"
         out["b_name"] = self.b_name.text().strip() or "B"
         return out

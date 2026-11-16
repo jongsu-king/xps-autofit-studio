@@ -29,6 +29,7 @@ from xps_autofit.synthetic import (  # noqa: E402
     p3ht_c1s,
     p3ht_s2p,
     synthesize,
+    synthesize_reels,
     synthesize_ups,
     synthesize_valence_band,
 )
@@ -205,6 +206,23 @@ def main(out_dir: str | Path) -> list[Path]:
         win.ups_analysis(photon_energy=21.218)
         app.processEvents()
         p = out / "gui_ups.png"
+        win.grab().save(str(p))
+        written.append(p)
+
+        # 6e. REELS: band gap from the loss onset (Cu2O-like gap, 1 keV beam)
+        reels, _ = synthesize_reels(2.1, 1.0, seed=3, elastic_fwhm=0.6, name="Cu2O REELS")
+        reels_path = data / "cu2o_film_reels.csv"
+        reels_path.write_text(
+            "Kinetic Energy (eV),Counts\n"
+            + "\n".join(f"{e:.3f},{int(c)}" for e, c in zip(reels.energy, reels.intensity))
+            + "\n",
+            encoding="utf-8",
+        )
+        keys = win.load_files([str(reels_path)])
+        win.select_key(keys[0])
+        win.reels_analysis()
+        app.processEvents()
+        p = out / "gui_reels.png"
         win.grab().save(str(p))
         written.append(p)
 
