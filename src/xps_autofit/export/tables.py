@@ -23,15 +23,24 @@ COMPONENT_COLUMNS = [
     "fwhm_l_err",
     "eta",
     "eta_err",
+    "asym",
+    "asym_err",
     "area",
     "area_err",
     "fraction_pct",
     "component_fraction_pct",
     "height",
+    "links",
 ]
 
 
 def components_table(result: FitResult) -> pd.DataFrame:
+    """One row per line; ``links`` says which parameters follow another component
+    (empty for free components and for minor doublet lines)."""
+    links = {
+        s.label: "; ".join(f"{k} = {v.describe(k)}" for k, v in s.links().items())
+        for s in result.specs
+    }
     rows = []
     for c in result.components:
         rows.append(
@@ -49,11 +58,14 @@ def components_table(result: FitResult) -> pd.DataFrame:
                 "fwhm_l_err": c.fwhm_l_err,
                 "eta": c.eta,
                 "eta_err": c.eta_err,
+                "asym": c.asym,
+                "asym_err": c.asym_err,
                 "area": c.area,
                 "area_err": c.area_err,
                 "fraction_pct": c.fraction,
                 "component_fraction_pct": c.component_fraction,
                 "height": c.height,
+                "links": "" if c.is_minor else links.get(c.parent, ""),
             }
         )
     return pd.DataFrame(rows, columns=COMPONENT_COLUMNS)
@@ -87,6 +99,7 @@ def candidates_table(selection: SelectionResult) -> pd.DataFrame:
             {
                 "n_components": c.n_components,
                 "background": c.background_type,
+                "background_mode": c.background_mode,
                 "shape": c.shape,
                 "nvarys": s.nvarys,
                 "chisqr": s.chisqr,
@@ -94,6 +107,11 @@ def candidates_table(selection: SelectionResult) -> pd.DataFrame:
                 "aic": s.aic,
                 "aicc": s.aicc,
                 "bic": s.bic,
+                "durbin_watson": s.durbin_watson,
+                "runs_z": s.runs_z,
+                "max_correlation": s.max_correlation,
+                "grade": c.grade.letter if c.grade else None,
+                "quality_score": c.grade.score if c.grade else None,
                 "physical_ok": c.physical_ok,
                 "violations": "; ".join(v.message for v in c.violations),
                 "warnings": "; ".join(v.message for v in c.warnings),

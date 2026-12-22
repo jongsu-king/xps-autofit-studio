@@ -42,14 +42,25 @@ dev = [
   "types-PyYAML",
   "pandas-stubs",
 ]
-gui = ["PySide6>=6.6", "pyqtgraph>=0.13"]
+gui = [
+  # PySide6 6.12.0 on Linux decrements the reference count of None on every event it
+  # dispatches to Python; Python 3.11 aborts ("none_dealloc") once it reaches zero.
+  # 3.12+ makes None immortal, macOS and Windows builds are not affected.
+  "PySide6>=6.6,<6.12; sys_platform == 'linux' and python_version < '3.12'",
+  "PySide6>=6.6; sys_platform != 'linux' or python_version >= '3.12'",
+  "pyqtgraph>=0.13",
+]
 
 [project.scripts]
 xps-autofit = "xps_autofit.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/jongsu-king/xps-autofit-studio"
+Documentation = "https://github.com/jongsu-king/xps-autofit-studio/tree/main/docs"
+Changelog = "https://github.com/jongsu-king/xps-autofit-studio/blob/main/CHANGELOG.md"
+Source = "https://github.com/jongsu-king/xps-autofit-studio"
 Issues = "https://github.com/jongsu-king/xps-autofit-studio/issues"
+Releases = "https://github.com/jongsu-king/xps-autofit-studio/releases"
 
 [tool.hatch.version]
 path = "src/xps_autofit/__init__.py"
@@ -64,6 +75,9 @@ include = ["src", "tests", "examples", "docs", "README.md", "LICENSE", "CITATION
 line-length = 100
 target-version = "py311"
 src = ["src", "tests"]
+# selfupdate.py is a shared copy kept identical across the jongsu-king desktop
+# programs (Python 3.8+); it is checked by its own tests, not restyled here.
+extend-exclude = ["src/xps_autofit/selfupdate.py", "tests/test_selfupdate.py"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "W", "SIM"]
@@ -76,6 +90,10 @@ mypy_path = "src"
 ignore_missing_imports = true
 warn_unused_ignores = true
 check_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = "xps_autofit.selfupdate"
+ignore_errors = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

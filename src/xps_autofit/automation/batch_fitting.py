@@ -17,17 +17,25 @@ import numpy as np
 import pandas as pd
 
 from ..core.preprocessing import C1S_REFERENCE_WARNING, charge_correct, smooth_for_detection
-from ..core.quantification import QuantResult, atomic_percent, auger_parameter
+from ..core.quantification import (
+    QuantResult,
+    atomic_percent,
+    atomic_percent_samples,
+    auger_parameter,
+)
 from ..core.region import RegionSpec
 from ..core.spectrum import AL_KALPHA_EV, Spectrum
 from ..core.uncertainty import bootstrap
 from ..database.binding_energies import suggest_assignments
-from ..export.plots import plot_candidates, plot_fit
+from ..database.rsf_library import RsfLibrary, load_rsf_library, resolve_rsf
+from ..export.origin import write_origin_csv
+from ..export.plots import plot_candidates, plot_fit, plot_series
 from ..export.project import project_dict, save_project
 from ..export.tables import candidates_table, components_table, fit_table, write_xlsx
 from ..readers import read_spectra
 from ..recipes import Recipe
 from .model_selection import SelectionResult, select_model
+from .series import composition_series, series_origin_columns
 
 
 @dataclass
@@ -43,7 +51,12 @@ class RunOptions:
     fixed_n: int | None = None
     bootstrap: int = 0
     plot_dpi: int = 200
+    figure_style: str = "origin"
+    """``"origin"`` (publication look) or ``"classic"`` for the PNG/SVG/PDF figures."""
     reader_kwargs: dict[str, Any] = field(default_factory=dict)
+    rsf_library: RsfLibrary | None = None
+    """Instrument RSF library; its factors replace the recipe's where it has the line
+    (overrides the recipe's own ``rsf_library``)."""
 
 
 @dataclass
@@ -56,6 +69,18 @@ class RegionReport:
     selection: SelectionResult | None = None
     outputs: dict[str, str] = field(default_factory=dict)
     auger: dict[str, Any] | None = None
+    vbm: dict[str, Any] | None = None
+    """``report: vbm`` regions: :meth:`VBEdge.to_dict` of the valence-band edge."""
+    vb: tuple[Spectrum, Any] | None = field(default=None, repr=False)
+    """``report: vbm`` regions: the cropped spectrum and the ``VBEdge`` (for the report)."""
+    ups: dict[str, Any] | None = None
+    """``report: ups`` regions: :meth:`UPSResult.to_dict` of the cutoff and valence edge."""
+    ups_result: Any = field(default=None, repr=False)
+    """``report: ups`` regions: the ``UPSResult`` (for the report)."""
+    reels: dict[str, Any] | None = None
+    """``report: reels`` regions: :meth:`REELSResult.to_dict` of the band gap."""
+    reels_result: Any = field(default=None, repr=False)
+    """``report: reels`` regions: the ``REELSResult`` (for the report)."""
     assignments: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     messages: list[str] = field(default_factory=list)
 
@@ -98,6 +123,8 @@ class FileReport:
     charge_shift_eV: float | None = None
     quantification: QuantResult | None = None
     messages: list[str] = field(default_factory=list)
+    report_pdf: str | None = None
+    """PDF report of the file (``formats`` with ``report``)."""
 
 
 @dataclass
@@ -172,6 +199,112 @@ def _auger_report(spectrum: Spectrum, region: RegionSpec, hv: float) -> dict[str
     }
 
 
+def _vbm_report(
+    path: Path, sample: str, spectrum: Spectrum, region: RegionSpec, options: RunOptions
+) -> RegionReport:
+    """The valence-band maximum of a ``report: vbm`` region, with a figure in the
+    requested image formats (``<file>__<region>_vbm.png``)."""
+    from .valence_band import VBEdgeError, find_vb_edge
+
+    rr = RegionReport(str(path), sample, region.name, "reported")
+    try:
+        edge = find_vb_edge(spectrum, energy_range=region.range, edge_window=region.vbm_edge_window)
+    except (VBEdgeError, ValueError) as exc:
+        rr.status = "failed"
+        rr.messages.append(f"no valence-band edge: {exc}")
+        return rr
+    rr.vbm = edge.to_dict()
+    rr.vb = (spectrum.crop(*region.range) if region.range else spectrum, edge)
+    rr.messages.extend(edge.notes)
+    if region.notes.strip():
+        rr.messages.append(region.notes.strip())
+    out = Path(options.output_dir)
+    for fmt in ("png", "svg", "pdf"):
+        if fmt in options.formats:
+            from ..export.plots import plot_vb_edge
+
+            out.mkdir(parents=True, exist_ok=True)
+            target = out / f"{path.stem}__{slug(region.name)}_vbm.{fmt}"
+            plot_vb_edge(
+                spectrum.crop(*region.range) if region.range else spectrum,
+                edge,
+                target,
+                title=f"{sample} - {region.name}",
+                style=options.figure_style,
+            )
+            rr.outputs[fmt] = str(target)
+    return rr
+
+
+def _ups_report(
+    path: Path, sample: str, spectrum: Spectrum, region: RegionSpec, options: RunOptions
+) -> RegionReport:
+    """Work function and ionization energy of a ``report: ups`` region, with a figure in
+    the requested image formats (``<file>__<region>_ups.png``)."""
+    from .edges import EdgeError
+    from .ups import find_ups
+
+    rr = RegionReport(str(path), sample, region.name, "reported")
+    spec = spectrum.crop(*region.range) if region.range else spectrum
+    try:
+        res = find_ups(
+            spec,
+            photon_energy=region.ups_photon_energy or options.photon_energy,
+            fermi_level=region.ups_fermi_level,
+            valence_window=region.vbm_edge_window,
+        )
+    except (EdgeError, ValueError) as exc:
+        rr.status = "failed"
+        rr.messages.append(f"no secondary-electron cutoff: {exc}")
+        return rr
+    rr.ups = res.to_dict()
+    rr.ups_result = res
+    rr.messages.extend(res.notes)
+    if region.notes.strip():
+        rr.messages.append(region.notes.strip())
+    out = Path(options.output_dir)
+    for fmt in ("png", "svg", "pdf"):
+        if fmt in options.formats:
+            from ..export.plots import plot_ups
+
+            out.mkdir(parents=True, exist_ok=True)
+            target = out / f"{path.stem}__{slug(region.name)}_ups.{fmt}"
+            plot_ups(res, target, title=f"{sample} - {region.name}", style=options.figure_style)
+            rr.outputs[fmt] = str(target)
+    return rr
+
+
+def _reels_report(
+    path: Path, sample: str, spectrum: Spectrum, region: RegionSpec, options: RunOptions
+) -> RegionReport:
+    """Band gap of a ``report: reels`` region, with a figure in the requested image
+    formats (``<file>__<region>_reels.png``)."""
+    from .reels import REELSError, find_reels
+
+    rr = RegionReport(str(path), sample, region.name, "reported")
+    try:
+        res = find_reels(spectrum, energy_range=region.range, background=region.reels_background)
+    except (REELSError, ValueError) as exc:
+        rr.status = "failed"
+        rr.messages.append(f"no band gap: {exc}")
+        return rr
+    rr.reels = res.to_dict()
+    rr.reels_result = res
+    rr.messages.extend(res.notes)
+    if region.notes.strip():
+        rr.messages.append(region.notes.strip())
+    out = Path(options.output_dir)
+    for fmt in ("png", "svg", "pdf"):
+        if fmt in options.formats:
+            from ..export.plots import plot_reels
+
+            out.mkdir(parents=True, exist_ok=True)
+            target = out / f"{path.stem}__{slug(region.name)}_reels.{fmt}"
+            plot_reels(res, target, title=f"{sample} - {region.name}", style=options.figure_style)
+            rr.outputs[fmt] = str(target)
+    return rr
+
+
 def _pick_reference_component(selection: SelectionResult, component: str | None) -> Any:
     best = selection.best
     if best is None:
@@ -234,6 +367,11 @@ def fit_file(path: str | Path, recipe: Recipe, options: RunOptions) -> FileRepor
 
     # ---- regions --------------------------------------------------------------------
     quant_items: list[tuple[str, str | None, str | None, float, float | None]] = []
+    rsf_sources: dict[str, str] = {}
+    library = options.rsf_library
+    if library is None and recipe.rsf_library:
+        library = load_rsf_library(recipe.rsf_library)
+    quant_samples: dict[str, np.ndarray] = {}
     photo_lines: dict[str, float] = {}
     auger_regions: list[tuple[Spectrum, RegionSpec]] = []
     for spectrum, region in pairs:
@@ -269,17 +407,32 @@ def fit_file(path: str | Path, recipe: Recipe, options: RunOptions) -> FileRepor
                 if region.rsf_applies_to == "total"
                 else sum(c.area for c in best.result.majors())
             )
-            quant_items.append((region.name, region.element, region.line, area, region.rsf))
+            rsf, rsf_source = resolve_rsf(region.element, region.line, region.rsf, library)
+            rsf_sources[region.name] = rsf_source
+            quant_items.append((region.name, region.element, region.line, area, rsf))
             extra: dict[str, Any] = {"assignments": rr.assignments, "charge_shift_eV": shift}
             if options.bootstrap > 0:
-                extra["bootstrap"] = bootstrap(
-                    sel.spectrum, best.result, n=options.bootstrap, seed=sel.seed
-                ).to_dict()
+                boot = bootstrap(sel.spectrum, best.result, n=options.bootstrap, seed=sel.seed)
+                extra["bootstrap"] = boot.to_dict()
+                quant_samples[region.name] = (
+                    boot.total_area_samples
+                    if region.rsf_applies_to == "total"
+                    else boot.major_area_samples
+                )
             rr.outputs = write_region_outputs(path, spectrum, sel, options, extra)
         report.regions.append(rr)
 
     # ---- Auger parameter -------------------------------------------------------------
     for spectrum, region in auger_regions:
+        if region.report == "vbm":
+            report.regions.append(_vbm_report(path, str(sample), spectrum, region, options))
+            continue
+        if region.report == "ups":
+            report.regions.append(_ups_report(path, str(sample), spectrum, region, options))
+            continue
+        if region.report == "reels":
+            report.regions.append(_reels_report(path, str(sample), spectrum, region, options))
+            continue
         rr = RegionReport(str(path), str(sample), region.name, "reported")
         hv = _photon_energy(spectrum, recipe, options)
         info = _auger_report(spectrum, region, hv)
@@ -293,8 +446,73 @@ def fit_file(path: str | Path, recipe: Recipe, options: RunOptions) -> FileRepor
         report.regions.append(rr)
 
     if quant_items:
-        report.quantification = atomic_percent(quant_items)
+        hv = _photon_energy(spectra[0], recipe, options)
+        kinetic = {name: hv - be for name, be in photo_lines.items()}
+        report.quantification = atomic_percent(quant_items, recipe.quantification, kinetic)
+        for e in report.quantification.entries:
+            e.rsf_source = rsf_sources.get(e.label, "")
+        if library is not None:
+            report.quantification.note += f"; {library.describe()}"
+        if quant_samples:
+            atomic_percent_samples(report.quantification, quant_samples)
+    if "report" in options.formats:
+        report.report_pdf = str(_write_file_report(path, report, recipe, options))
     return report
+
+
+def _write_file_report(path: Path, report: FileReport, recipe: Recipe, options: RunOptions) -> Path:
+    from ..export.report import ReportREELS, ReportRegion, ReportUPS, ReportVB, write_report
+
+    regions = []
+    bands = [
+        ReportVB(rr.region, rr.vb[0], rr.vb[1], rr.vb[0].name)
+        for rr in report.regions
+        if rr.vb is not None
+    ]
+    ups = [
+        ReportUPS(rr.region, rr.ups_result, rr.ups_result.spectrum_name)
+        for rr in report.regions
+        if rr.ups_result is not None
+    ]
+    reels = [
+        ReportREELS(rr.region, rr.reels_result, rr.reels_result.spectrum_name)
+        for rr in report.regions
+        if rr.reels_result is not None
+    ]
+    for rr in report.regions:
+        sel = rr.selection
+        if sel is None or sel.best is None:
+            continue
+        best = sel.best
+        regions.append(
+            ReportRegion(
+                name=rr.region,
+                result=best.result,
+                status=rr.status,
+                variant=best.variant,
+                grade=best.grade.letter if best.grade else None,
+                spectrum_name=sel.spectrum.name,
+                notes=list(sel.notes),
+                assignments={
+                    label: f"{found[0]['species']} ({found[0]['energy']:.1f})"
+                    for label, found in rr.assignments.items()
+                    if found
+                },
+            )
+        )
+    out = Path(options.output_dir) / f"{path.stem}_report.pdf"
+    return write_report(
+        out,
+        regions,
+        report.quantification,
+        sample=report.sample,
+        source=str(path),
+        recipe=recipe.name,
+        style=options.figure_style,
+        valence_bands=bands,
+        ups=ups,
+        reels=reels,
+    )
 
 
 def write_region_outputs(
@@ -338,14 +556,22 @@ def write_region_outputs(
             },
         )
         outputs["xlsx"] = str(p)
+    if "origin" in fmts:
+        from ..export.origin import write_fit_for_origin
+
+        written = write_fit_for_origin(base, result)
+        outputs["origin"] = str(written["curves"])
+        outputs["origin_components"] = str(written["components"])
     title = f"{spectrum.name} - {sel.region.name} (n={best.n_components}, {sel.status})"
     for fmt in ("png", "svg", "pdf"):
         if fmt in fmts:
             p = base.with_suffix(f".{fmt}")
-            plot_fit(result, p, title=title, dpi=options.plot_dpi)
+            plot_fit(result, p, title=title, dpi=options.plot_dpi, style=options.figure_style)
             outputs[fmt] = str(p)
             if fmt == "png" and len(sel.candidates) > 1:
-                plot_candidates(sel, base.parent / f"{base.name}_models.png")
+                plot_candidates(
+                    sel, base.parent / f"{base.name}_models.png", style=options.figure_style
+                )
     return outputs
 
 
@@ -402,12 +628,48 @@ def write_summary(batch: BatchReport, options: RunOptions) -> dict[str, str]:
                 "charge_shift_eV": f.charge_shift_eV,
             }
             if r.selection is not None and r.selection.best is not None:
-                s = r.selection.best.result.stats
+                best = r.selection.best
+                s = best.result.stats
                 row.update(redchi=s.redchi, aicc=s.aicc, bic=s.bic, weighted=s.weighted)
+                row["durbin_watson"] = s.durbin_watson
+                row["max_correlation"] = s.max_correlation
+                row["n_masked"] = s.n_masked
+                row["grade"] = best.grade.letter if best.grade else None
+                row["quality_score"] = best.grade.score if best.grade else None
+                row["background"] = best.variant
                 row["violations"] = "; ".join(v.message for v in r.selection.best.violations)
                 row["warnings"] = "; ".join(v.message for v in r.selection.best.warnings)
             if r.auger:
                 row.update({f"auger_{k}": v for k, v in r.auger.items() if k != "region"})
+            if r.vbm:
+                row.update(
+                    vbm_eV=r.vbm["vbm_eV"],
+                    vbm_err=r.vbm["vbm_err"],
+                    vbm_window_spread_eV=r.vbm["window_spread_eV"],
+                    vbm_band_maximum_eV=r.vbm["band_maximum_eV"],
+                    vbm_edge_eV=" - ".join(f"{e:.2f}" for e in r.vbm["edge"]["range_eV"]),
+                )
+            if r.ups:
+                row.update(
+                    ups_work_function_eV=r.ups["work_function_eV"],
+                    ups_work_function_err=r.ups["work_function_err"],
+                    ups_ionization_energy_eV=r.ups["ionization_energy_eV"],
+                    ups_ionization_energy_err=r.ups["ionization_energy_err"],
+                    ups_cutoff_eV=r.ups["cutoff_eV"],
+                    ups_inflection_eV=r.ups["inflection_eV"],
+                    ups_vbm_eV=r.ups["vbm_eV"],
+                    ups_photon_energy_eV=r.ups["photon_energy_eV"],
+                )
+            if r.reels:
+                row.update(
+                    reels_band_gap_eV=r.reels["band_gap_eV"],
+                    reels_band_gap_err=r.reels["band_gap_err"],
+                    reels_band_gap_fit_eV=r.reels["band_gap_fit_eV"],
+                    reels_onset_exponent=r.reels["onset_exponent"],
+                    reels_elastic_fwhm_eV=r.reels["elastic_fwhm_eV"],
+                    reels_loss_maximum_eV=r.reels["loss_maximum_eV"],
+                    reels_background=r.reels["background"],
+                )
             row["messages"] = " | ".join(m for m in r.messages if m)
             region_rows.append(row)
         if f.quantification is not None:
@@ -422,7 +684,11 @@ def write_summary(batch: BatchReport, options: RunOptions) -> dict[str, str]:
                         "line": e.line,
                         "area": e.area,
                         "rsf": e.rsf,
+                        "rsf_source": e.rsf_source,
                         "atomic_percent": e.atomic_percent,
+                        "atomic_percent_std": e.atomic_percent_std,
+                        "atomic_percent_p2_5": e.atomic_percent_p2_5,
+                        "atomic_percent_p97_5": e.atomic_percent_p97_5,
                         "note": f.quantification.note,
                     }
                 )
@@ -433,6 +699,19 @@ def write_summary(batch: BatchReport, options: RunOptions) -> dict[str, str]:
     }
     paths: dict[str, str] = {}
     fmts = set(options.formats)
+    # Composition series (depth profile / sample series) when several files have one
+    series_items = [(Path(f.path).stem, f.quantification) for f in batch.files]
+    if sum(1 for _s, q in series_items if q is not None and q.status == "OK") >= 2:
+        series = composition_series(series_items)
+        tables["summary_series"] = series
+        if "origin" in fmts:
+            p = write_origin_csv(out / "summary_series_origin.csv", series_origin_columns(series))
+            paths["summary_series_origin"] = str(p)
+        for fmt in ("png", "svg", "pdf"):
+            if fmt in fmts:
+                p = out / f"composition_series.{fmt}"
+                plot_series(series, p, dpi=options.plot_dpi, style=options.figure_style)
+                paths[f"composition_series_{fmt}"] = str(p)
     if "csv" in fmts or not fmts & {"xlsx"}:
         for name, df in tables.items():
             p = out / f"{name}.csv"

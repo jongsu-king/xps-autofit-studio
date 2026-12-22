@@ -2,8 +2,9 @@
 with statistics *and* physics.
 
 For each variant (background type x shape) and each component count ``n`` in the
-allowed range, several initial guesses are fitted and the best (lowest chi-square) is
-kept.  Models are then ranked by AICc (or BIC) *among those that pass the physical
+allowed range, several initial guesses are fitted and the lowest chi-square fit that
+passes the physical checks is kept (the lowest overall when none passes; see
+:func:`pick_start`).  Models are then ranked by AICc (or BIC) *among those that pass the physical
 checks* in :func:`check_physical`, with a parsimony margin.  If no model passes, the
 statistically best one is returned with status ``needs_review``; if another valid
 model lies within the margin the status is ``ambiguous``.
@@ -19,10 +20,20 @@ import numpy as np
 
 from ..core.background import BackgroundResult, compute_background
 from ..core.constraints import Violation, check_physical
-from ..core.fitting import ComponentSpec, FitError, FitResult, fit_peaks, specs_from_result
-from ..core.peak_shapes import SHAPES, area_from_height, evaluate
+from ..core.fitting import (
+    MAX_MASKED_FRACTION,
+    MAX_SPIKE_STEP,
+    ComponentSpec,
+    FitError,
+    FitResult,
+    detect_spikes,
+    fit_peaks,
+    specs_from_result,
+)
+from ..core.peak_shapes import GL_SHAPES, SHAPES, area_from_height, evaluate
 from ..core.preprocessing import NoiseReport, estimate_noise, smooth_for_detection
-from ..core.region import CandidateLine, RegionSpec
+from ..core.quality import FitGrade, grade_fit
+from ..core.region import CandidateLine, RegionSpec, Variant
 from ..core.spectrum import Spectrum
 from .peak_detection import PeakGuess, detect_peaks, pair_doublets, residual_peak
 
@@ -37,23 +48,36 @@ class Candidate:
     criterion_value: float
     background_type: str = "shirley"
     shape: str = "voigt"
+    background_mode: str = "static"
+    grade: FitGrade | None = None
+    """Quality grade (A-E) from :func:`xps_autofit.core.quality.grade_fit`."""
+
+    def __post_init__(self) -> None:
+        if self.grade is None:
+            self.grade = grade_fit(self.result, self.violations, self.warnings)
 
     @property
     def physical_ok(self) -> bool:
         return not self.violations
 
     @property
+    def structured_residual(self) -> bool:
+        return any(w.code == "structured_residual" for w in self.warnings)
+
+    @property
     def variant(self) -> str:
-        return f"{self.background_type}/{self.shape}"
+        return Variant(self.background_type, self.shape, self.background_mode).label
 
     def to_dict(self, include_arrays: bool = False) -> dict[str, Any]:
         return {
             "n_components": self.n_components,
             "background_type": self.background_type,
+            "background_mode": self.background_mode,
             "shape": self.shape,
             "criterion": self.criterion,
             "criterion_value": self.criterion_value,
             "physical_ok": self.physical_ok,
+            "grade": self.grade.to_dict() if self.grade else None,
             "violations": [v.to_dict() for v in self.violations],
             "warnings": [v.to_dict() for v in self.warnings],
             "fit": self.result.to_dict(include_arrays=include_arrays),
@@ -99,7 +123,7 @@ def derive_seed(spectrum_hash: str, region_name: str, user_seed: int | None) -> 
 def fwhm_hint_for(region: RegionSpec, shape: str | None = None) -> float:
     c = region.constraints
     shp = shape or region.shape
-    if shp == "voigt":
+    if shp in GL_SHAPES or shp == "auto":
         lo, hi = c.fwhm_g
     else:
         lo, hi = c.fwhm
@@ -108,11 +132,14 @@ def fwhm_hint_for(region: RegionSpec, shape: str | None = None) -> float:
 
 def _initial_widths(region: RegionSpec, fwhm_guess: float, shape: str) -> dict[str, float]:
     c = region.constraints
-    if shape == "voigt":
+    if shape in GL_SHAPES:
         fl = float(np.clip(0.2, *c.fwhm_l))
         fg = float(np.clip(0.9 * fwhm_guess, *c.fwhm_g))
-        return {"fwhm_g": fg, "fwhm_l": fl}
-    if shape == "pseudo_voigt":
+        widths = {"fwhm_g": fg, "fwhm_l": fl}
+        if shape == "doniach_sunjic":
+            widths["asym"] = float(np.clip(0.05, *c.asym))
+        return widths
+    if shape in ("pseudo_voigt", "gl_product"):
         return {"fwhm": float(np.clip(fwhm_guess, *c.fwhm)), "eta": float(np.clip(0.3, *c.eta))}
     return {"fwhm": float(np.clip(fwhm_guess, *c.fwhm))}
 
@@ -160,6 +187,8 @@ def specs_from_guesses(
             fwhm_g_bounds=fgb,
             doublet=region.doublet,
         )
+        if cand is not None:
+            spec.set_links(dict(cand.links))
         for w, v in widths.items():
             setattr(spec, w, v)
         specs.append(spec)
@@ -206,7 +235,7 @@ def _jitter(
         new.center = float(np.clip(s.center + rng.uniform(-0.3, 0.3) * fwhm_hint, cb[0], cb[1]))
         new.area = float(s.area * rng.uniform(0.7, 1.3))
         for w in SHAPES[shape].params:
-            if w == "eta":
+            if w in ("eta", "asym"):
                 continue
             bounds = s.fwhm_g_bounds if (w == "fwhm_g" and s.fwhm_g_bounds) else c.bounds(w)
             setattr(new, w, float(np.clip(getattr(s, w) * rng.uniform(0.8, 1.25), *bounds)))
@@ -319,29 +348,82 @@ def make_starts(
     return starts
 
 
+def pick_start(
+    fits: list[tuple[FitResult, list[Violation], list[Violation]]],
+) -> tuple[FitResult, list[Violation], list[Violation]]:
+    """The fit kept for one component count, from ``(result, violations, warnings)``
+    of every start.
+
+    The lowest chi-square fit, unless it fails the physical checks and another start
+    passes them with error bars; then the lowest chi-square of those.  Two overlapping
+    components can trade area and slide together, so a start may end in a slightly
+    lower minimum that fails a check (two centres closer than ``min_separation``)
+    while another start of the same model ends in an admissible one.  Keeping only the
+    lowest minimum would discard the whole component count and push the selection to a
+    smaller model with a far worse fit.  A start without a covariance does not count
+    as admissible here: its significance checks could not run.
+    """
+    lowest = min(fits, key=lambda f: f[0].stats.chisqr)
+    if not lowest[1]:
+        return lowest
+    checked = [f for f in fits if not f[1] and f[0].stats.errorbars]
+    return min(checked, key=lambda f: f[0].stats.chisqr) if checked else lowest
+
+
+def despiked_intensity(
+    spec: Spectrum, spike_sigma: float | None, notes: list[str], tag: str = ""
+) -> np.ndarray:
+    """Intensity with spike points replaced by the running median, for the background
+    and the peak detection only (the fit itself excludes those points).
+
+    Uses the same detector and limits as :func:`fit_peaks`, so the two agree on which
+    points are spikes.
+    """
+    y = spec.intensity
+    if spike_sigma is None or spec.step > MAX_SPIKE_STEP:
+        return y
+    mask = detect_spikes(y, spec.sigma, spike_sigma)
+    n_mask = int(mask.sum())
+    if n_mask == 0 or n_mask > MAX_MASKED_FRACTION * y.size:
+        return y
+    from scipy.signal import medfilt
+
+    clean = y.copy()
+    clean[mask] = medfilt(y, kernel_size=5)[mask]
+    notes.append(f"{tag}: {n_mask} spike point(s) replaced for background and detection")
+    return clean
+
+
 def _fit_variant(
     spec: Spectrum,
     region: RegionSpec,
-    bg_type: str,
-    shape: str,
+    variant: Variant,
     base_seed: int,
     n_values: list[int],
     n_starts: int,
     crit: str,
     notes: list[str],
 ) -> tuple[list[Candidate], BackgroundResult, NoiseReport, list[PeakGuess]]:
-    settings = region.fit_settings(bg_type, shape)
-    bg = compute_background(spec.energy, spec.intensity, settings.background)
-    y_net = spec.intensity - bg.values
+    bg_type, shape = variant.background_type, variant.shape
+    settings = region.fit_settings(bg_type, shape, variant.background_mode)
+    tag = variant.label
+    y_bg = despiked_intensity(spec, region.spike_sigma, notes, tag)
+    bg = compute_background(spec.energy, y_bg, settings.background)
+    y_net = y_bg - bg.values
     fwhm_hint = fwhm_hint_for(region, shape)
     noise = estimate_noise(spec.energy, y_net, fwhm_hint)
-    tag = f"{bg_type}/{shape}"
     for w in bg.warnings:
         notes.append(f"{tag}: {w}")
 
     n_detect = region.max_components * (2 if region.doublet else 1) + 2
     detected = detect_peaks(
-        spec.energy, y_net, noise.sigma, fwhm_hint, region.constraints.min_separation, n_detect
+        spec.energy,
+        y_net,
+        noise.sigma,
+        fwhm_hint,
+        region.constraints.min_separation,
+        n_detect,
+        sigma=spec.sigma,
     )
     if region.doublet is not None:
         d = region.doublet
@@ -357,7 +439,7 @@ def _fit_variant(
         starts = make_starts(
             n, majors, prev, spec.energy, y_net, region, fwhm_hint, rng, n_starts, shape
         )
-        best: FitResult | None = None
+        fits: list[tuple[FitResult, list[Violation], list[Violation]]] = []
         failures = 0
         for i, specs in enumerate(starts):
             use = settings
@@ -370,22 +452,29 @@ def _fit_variant(
             except FitError:
                 failures += 1
                 continue
-            if best is None or r.stats.chisqr < best.stats.chisqr:
-                best = r
-        if best is None:
+            relabel_generic(r, region)
+            violations, warnings = check_physical(
+                r,
+                region.constraints,
+                spec.range,
+                region.candidate_windows or None,
+                region.require_assignment,
+                noise_sigma=noise.sigma,
+            )
+            fits.append((r, violations, warnings))
+        if not fits:
             notes.append(f"{tag} n={n}: all {len(starts)} starts failed")
             continue
         if failures:
             notes.append(f"{tag} n={n}: {failures}/{len(starts)} starts failed")
-        relabel_generic(best, region)
-        violations, warnings = check_physical(
-            best,
-            region.constraints,
-            spec.range,
-            region.candidate_windows or None,
-            region.require_assignment,
-            noise_sigma=noise.sigma,
-        )
+        best, violations, warnings = pick_start(fits)
+        lowest = min(fits, key=lambda f: f[0].stats.chisqr)
+        if lowest[0] is not best:
+            notes.append(
+                f"{tag} n={n}: the lowest chi-square start ({lowest[0].stats.chisqr:.1f}) fails "
+                + "; ".join(v.message for v in lowest[1])
+                + f"; kept the best start that passes ({best.stats.chisqr:.1f})"
+            )
         candidates.append(
             Candidate(
                 n,
@@ -396,6 +485,7 @@ def _fit_variant(
                 float(getattr(best.stats, crit)),
                 bg_type,
                 shape,
+                variant.background_mode,
             )
         )
         prev = best
@@ -433,12 +523,12 @@ def select_model(
 
     candidates: list[Candidate] = []
     per_variant: dict[str, tuple[BackgroundResult, NoiseReport, list[PeakGuess]]] = {}
-    for bg_type, shape in region.variants():
+    for variant in region.variants():
         cands, bg, noise, detected = _fit_variant(
-            spec, region, bg_type, shape, base_seed, n_values, n_starts, crit, notes
+            spec, region, variant, base_seed, n_values, n_starts, crit, notes
         )
         candidates.extend(cands)
-        per_variant[f"{bg_type}/{shape}"] = (bg, noise, detected)
+        per_variant[variant.label] = (bg, noise, detected)
 
     first = next(iter(per_variant.values()))
     if not candidates:
@@ -459,9 +549,12 @@ def choose(candidates: list[Candidate], min_improvement: float) -> tuple[Candida
 
     For each component count the best variant (background/shape) is taken.  Starting
     from the simplest valid model, a more complex one is adopted only when it lowers
-    the criterion by at least ``min_improvement``.  The result is ``ambiguous`` when
-    another valid model with a different number of components lies within that
-    margin; variants within the margin are reported in the notes.
+    the criterion by at least ``min_improvement``.  Within that margin the residual
+    decides: a model whose residual is white replaces one whose residual is
+    structured (Durbin-Watson warning) when it also has the lower criterion.  The
+    result is ``ambiguous`` when another valid model with a different number of
+    components lies within the margin and the residual does not separate them;
+    variants within the margin are reported in the notes.
     """
     notes: list[str] = []
     valid = [c for c in candidates if c.physical_ok]
@@ -478,6 +571,18 @@ def choose(candidates: list[Candidate], min_improvement: float) -> tuple[Candida
     chosen = ordered[0]
     for cand in ordered[1:]:
         if cand.criterion_value <= chosen.criterion_value - min_improvement:
+            chosen = cand
+        elif (
+            cand.criterion_value < chosen.criterion_value
+            and chosen.structured_residual
+            and not cand.structured_residual
+        ):
+            notes.append(
+                f"n={cand.n_components} adopted over n={chosen.n_components}: the criterion "
+                f"gap is below {min_improvement:g} but the simpler model leaves a structured "
+                f"residual (Durbin-Watson {chosen.result.stats.durbin_watson:.2f}) and the "
+                f"richer one does not ({cand.result.stats.durbin_watson:.2f})"
+            )
             chosen = cand
     crit = chosen.criterion.upper()
     close_n = [
@@ -497,6 +602,9 @@ def choose(candidates: list[Candidate], min_improvement: float) -> tuple[Candida
             f"{c.variant} is within {abs(c.criterion_value - chosen.criterion_value):.2f} {crit} "
             f"of {chosen.variant} at n={chosen.n_components}; {chosen.variant} is reported"
         )
+    # A close model whose residual is structured while the chosen one is white is not a
+    # real alternative; it does not make the result ambiguous.
+    close_n = [c for c in close_n if not (c.structured_residual and not chosen.structured_residual)]
     if close_n:
         other = min(close_n, key=lambda c: c.criterion_value)
         notes.append(
