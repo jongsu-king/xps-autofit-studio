@@ -171,3 +171,14 @@ def test_recipe_from_dict_validation():
                 "regions": [{"name": "Q", "element": "Xx", "line": "9z", "doublet": "auto"}],
             }
         )
+
+
+def test_dotted_file_name_keeps_region_in_output_names(data_dir, tmp_path):
+    src = tmp_path / "sample.v2.csv"
+    src.write_bytes((data_dir / "p3ht_aged_S2p.csv").read_bytes())
+    out = tmp_path / "out"
+    rep = fit_file(src, load_recipe("p3ht"), RunOptions(out, formats=("json", "xlsx", "png")))
+    outputs = rep.regions[0].outputs
+    assert Path(outputs["json"]).name == "sample.v2__S_2p.json"
+    assert Path(outputs["xlsx"]).name == "sample.v2__S_2p.xlsx"
+    assert Path(outputs["png"]).name == "sample.v2__S_2p.png"

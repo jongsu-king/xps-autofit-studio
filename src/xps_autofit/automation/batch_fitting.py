@@ -535,7 +535,9 @@ def write_region_outputs(
             "spectrum_name": spectrum.name,
             "sha256_region": sel.spectrum.sha256(),
         }
-        p = save_project(base.with_suffix(".json"), project_dict(sel, source, spectrum, extra))
+        p = save_project(
+            base.parent / f"{base.name}.json", project_dict(sel, source, spectrum, extra)
+        )
         outputs["json"] = str(p)
     comps = components_table(result)
     if "csv" in fmts:
@@ -549,7 +551,7 @@ def write_region_outputs(
             + [{"key": f"stats.{k}", "value": v} for k, v in result.stats.to_dict().items()]
         )
         p = write_xlsx(
-            base.with_suffix(".xlsx"),
+            base.parent / f"{base.name}.xlsx",
             {
                 "components": comps,
                 "fit": fit_table(result),
@@ -567,7 +569,7 @@ def write_region_outputs(
     title = f"{spectrum.name} - {sel.region.name} (n={best.n_components}, {sel.status})"
     for fmt in ("png", "svg", "pdf"):
         if fmt in fmts:
-            p = base.with_suffix(f".{fmt}")
+            p = base.parent / f"{base.name}.{fmt}"
             plot_fit(result, p, title=title, dpi=options.plot_dpi, style=options.figure_style)
             outputs[fmt] = str(p)
             if fmt == "png" and len(sel.candidates) > 1:
