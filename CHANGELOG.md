@@ -136,6 +136,9 @@ All notable changes to this project are documented here. The format follows
   (identical output on the synthetic set).
 
 ### Fixed
+- Fit outputs of a file whose name contains a dot (`sample.v2.csv`) keep the region in
+  the JSON, XLSX and figure names (`sample.v2__C_1s.json`); they were written as
+  `sample.json` and overwrote each other across regions.
 - Model selection no longer drops a component count because its lowest chi-square
   start fails a physical check while another start of the same model passes: the
   best start that passes with error bars is kept (and named in the notes). The
