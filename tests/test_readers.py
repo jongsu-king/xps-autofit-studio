@@ -1,7 +1,14 @@
 import numpy as np
 import pytest
 
-from xps_autofit.readers import read_spectra, register_reader, supported_extensions
+from xps_autofit.automation.batch_fitting import RunOptions, fit_file
+from xps_autofit.cli import main
+from xps_autofit.readers import (
+    inherited_header_note,
+    read_spectra,
+    register_reader,
+    supported_extensions,
+)
 from xps_autofit.readers.csv_reader import TextReadError, read_text
 from xps_autofit.readers.vamas_reader import (
     VamasError,
@@ -10,6 +17,7 @@ from xps_autofit.readers.vamas_reader import (
     read_vamas,
     write_vamas,
 )
+from xps_autofit.recipes import load_recipe
 from xps_autofit.synthetic import p3ht_s2p, synthesize
 
 
@@ -251,15 +259,49 @@ def test_registry_and_sniffing(tmp_path):
         read_spectra(tmp_path / "missing.csv")
 
 
-def test_text_block_without_header_does_not_inherit_previous_header(tmp_path):
-    def rows(start, n):
-        return "".join(f"{start - 0.1 * i:.1f},{100 + i}\n" for i in range(n))
+def _rows(start: float, n: int = 10) -> str:
+    return "".join(f"{start - 0.1 * i:.1f},{100 + i}\n" for i in range(n))
 
-    path = tmp_path / "mixed.csv"
-    path.write_text("Kinetic Energy,CPS\n" + rows(1190, 10) + "\n" + rows(290, 10))
+
+def test_header_written_once_holds_for_the_blocks_below_it(tmp_path):
+    path = _write(
+        tmp_path,
+        "once.csv",
+        "Kinetic Energy,CPS\n" + "\n".join(_rows(e) for e in (1190, 1080, 950)),
+    )
+    spectra = read_text(path)
+    assert [s.metadata["header"] for s in spectra] == [["Kinetic Energy", "CPS"]] * 3
+    assert [s.intensity_unit for s in spectra] == ["cps"] * 3
+    assert [s.energy.min() for s in spectra] == pytest.approx([296.6, 406.6, 536.6])
+    marked = [any(h["step"] == "inherited_header" for h in s.history) for s in spectra]
+    assert marked == [False, True, True]
+    note = inherited_header_note(spectra)
+    assert "Kinetic Energy, CPS" in note and "once [2], once [3]" in note
+    assert "once [1]" not in note
+
+
+def test_block_of_another_kind_under_an_old_header_is_reported(tmp_path, capsys):
+    # The second block holds binding energies, but nothing in the file says so.
+    path = _write(tmp_path, "mixed.csv", "Kinetic Energy,CPS\n" + _rows(1190) + "\n" + _rows(290))
     first, second = read_text(path)
-    assert first.metadata["header"] == ["Kinetic Energy", "CPS"]
-    assert second.metadata["header"] is None
-    assert second.intensity_unit != "cps"
-    assert second.energy.min() == pytest.approx(289.1)
-    assert second.energy.max() == pytest.approx(290.0)
+    assert not any(h["step"] == "inherited_header" for h in first.history)
+    assert second.history[1]["step"] == "inherited_header"
+    assert second.history[1]["header"] == ["Kinetic Energy", "CPS"]
+    assert main(["info", str(path)]) == 0
+    assert "! no header of their own" in capsys.readouterr().out
+    report = fit_file(path, load_recipe("p3ht"), RunOptions(tmp_path / "out", formats=()))
+    assert any("mixed [2]" in m for m in report.messages)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        _rows(290) + "\n" + _rows(168),  # no header at all
+        "BE,CPS\n" + _rows(290) + "\nBE,CPS\n" + _rows(168),  # one header each
+        "BE,CPS\n\n" + _rows(290),  # blank line under the header
+        "BE,CPS\n1,2,3\n" + _rows(290),  # a line of numbers that is not a block
+        "BE,CPS\n" + _rows(290) + "\nS 2p\n" + _rows(168),  # another text line
+    ],
+)
+def test_no_note_when_no_header_is_inherited(tmp_path, text):
+    assert inherited_header_note(read_text(_write(tmp_path, "own.csv", text))) is None

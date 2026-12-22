@@ -589,7 +589,7 @@ project file and propagates them to the atomic percentages in
 
 | Format | Notes |
 |--------|-------|
-| CSV / TSV / TXT / DAT / XY / ASC | Delimiter sniffed; header used to find energy and intensity columns; decimal commas; descending axes; several numeric blocks per file; `Kinetic Energy` columns converted (photon energy from `--photon-energy`, default Al K-alpha 1486.6 eV) |
+| CSV / TSV / TXT / DAT / XY / ASC | Delimiter sniffed; header used to find energy and intensity columns; decimal commas; descending axes; several numeric blocks per file (a block without its own header takes the one before it, with a note); `Kinetic Energy` columns converted (photon energy from `--photon-energy`, default Al K-alpha 1486.6 eV) |
 | Excel `.xlsx` / `.xlsm` | Every worksheet scanned for numeric tables; energy column by header (`Binding Energy (eV)`, `BE`, `KE`, `eV`) or as the monotonic column; one sheet per region, one intensity column per sample on a shared axis, energy/intensity pairs side by side, several tables per sheet; vendor `Background` / `Envelope` / `Residual` / peak columns skipped in favour of the measured `Counts / s`; `Photon energy`, `Dwell time`, `Number of scans` rows used; sheet or table titles like `C1s Scan` matched to recipe regions; `--sheet`, `--energy-col`, `--intensity-col` override |
 | VAMAS `.vms` | ISO 14976 NORM / REGULAR and IRREGULAR scans; kinetic energy converted with the source energy; dwell time and scans kept for weights. Files with parameter inclusion/exclusion lists are rejected with a message |
 

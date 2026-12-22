@@ -144,8 +144,6 @@ All notable changes to this project are documented here. The format follows
   components, 1.08 and grade B; over 12 seeds the right count went from 10 to 12.
 - The app's residual pane no longer keeps the scale of the last fit when a spectrum
   without a fit (or a valence band) is shown.
-- Text reader: a numeric block without its own header no longer inherits the header of
-  the previous block (which could mislabel its axis as kinetic or its unit as cps).
 
 ### Changed
 - CI measures coverage in one job (ubuntu, Python 3.12) instead of all nine:
@@ -154,6 +152,11 @@ All notable changes to this project are documented here. The format follows
 - VAMAS spectrum names no longer repeat the region when the block identifier already
   names it (`P3HT C 1s`, not `P3HT C 1s C 1s`); the report's page titles follow the
   same rule. Session files from earlier versions keep their saved names.
+- Text reader: a numeric block without its own header is still read with the header
+  of an earlier block (exports often write it once above several blocks), and this is
+  now reported: in `info`, in the messages of `fit` / `batch`, in the app's log and in
+  the spectrum's history. A block of another kind, such as binding energies after a
+  `Kinetic Energy` block, looks the same in the file and would be converted wrongly.
 
 ### Not adopted
 - The Doniach-Sunjic line as a candidate of `shape: auto` for metals: its tail

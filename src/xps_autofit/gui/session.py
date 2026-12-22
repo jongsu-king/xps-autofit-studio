@@ -18,7 +18,7 @@ from ..core.spectrum import AL_KALPHA_EV, Spectrum
 from ..core.uncertainty import BootstrapResult
 from ..database.rsf_library import RsfLibrary, RsfLibraryError, load_rsf_library, resolve_rsf
 from ..database.sensitivity_factors import SOURCE as SCOFIELD_SOURCE
-from ..readers import read_spectra
+from ..readers import inherited_header_note, read_spectra
 from ..recipes import Recipe
 
 MAX_HISTORY = 50
@@ -146,6 +146,8 @@ class Session(QObject):
                 self.order.append(item.key)
                 added.append(item.key)
             self.message.emit(f"loaded {p.name}: {len(spectra)} spectrum/spectra")
+            if note := inherited_header_note(spectra):
+                self.message.emit(f"WARNING: {p.name}: {note}")
         if added:
             self.spectraChanged.emit()
         return added

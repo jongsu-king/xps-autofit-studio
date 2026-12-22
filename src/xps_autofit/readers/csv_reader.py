@@ -6,6 +6,7 @@ decimal commas, descending energy axes and kinetic-energy columns.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,9 @@ from .columns import (
 # A bare "y" in a header also marks an intensity column in text exports ("Y (counts)").
 _TEXT_INTENSITY_PATTERNS = (*INTENSITY_PATTERNS, "y")
 _TEXT_INTENSITY_EXACT = frozenset({"i", "y", "counts"})
+
+INHERITED_HEADER = "inherited_header"
+"""History step of a spectrum read with the header of an earlier block."""
 
 
 class TextReadError(ValueError):
@@ -76,22 +80,30 @@ def _sniff_delimiter(lines: list[str]) -> str:
     return best
 
 
-def _blocks(lines: list[str], delimiter: str) -> list[tuple[list[str] | None, np.ndarray]]:
-    blocks: list[tuple[list[str] | None, np.ndarray]] = []
+def _blocks(lines: list[str], delimiter: str) -> list[tuple[list[str] | None, np.ndarray, bool]]:
+    """Numeric blocks as ``(header, values, inherited)``.
+
+    A header holds until the next text line, because exports often write it once above
+    several blocks.  ``inherited`` marks a block whose header already served an earlier
+    one: a block of another kind (binding energy after kinetic) looks the same in the
+    file, so the reader keeps the header and says so.
+    """
+    blocks: list[tuple[list[str] | None, np.ndarray, bool]] = []
     rows: list[list[float]] = []
     header: list[str] | None = None
     last_text: str | None = None
+    header_used = False
     width = 0
 
     def close() -> None:
-        nonlocal rows, header, last_text
+        nonlocal rows, header, header_used
         if len(rows) >= 5:
             w = min(len(r) for r in rows)
             arr = np.array([r[:w] for r in rows], dtype=float)
-            blocks.append((header, arr))
+            blocks.append((header, arr, header_used))
+            header_used = header is not None
         rows = []
         header = None
-        last_text = None  # a header line belongs to the block it precedes only
 
     for ln in lines:
         n = _numeric_count(ln, delimiter)
@@ -107,10 +119,28 @@ def _blocks(lines: list[str], delimiter: str) -> list[tuple[list[str] | None, np
                 close()
             if ln.strip():
                 last_text = ln
+                header_used = False
     close()
     if not blocks:
         raise TextReadError("no numeric table with at least 5 rows was found")
     return blocks
+
+
+def inherited_header_note(spectra: Sequence[Spectrum]) -> str | None:
+    """One line naming the spectra read with the header of an earlier block, if any."""
+    found = [
+        (s.name, h["header"]) for s in spectra for h in s.history if h["step"] == INHERITED_HEADER
+    ]
+    if not found:
+        return None
+    names = ", ".join(name for name, _ in found[:5])
+    if len(found) > 5:
+        names += f" and {len(found) - 5} more"
+    headers = " / ".join(dict.fromkeys(", ".join(header) for _, header in found))
+    return (
+        f"no header of their own, read with the header of an earlier block ({headers}): "
+        f"{names}; check the energy axis and unit"
+    )
 
 
 def _resolve_col(spec: int | str | None, header: list[str] | None, ncol: int) -> int | None:
@@ -151,7 +181,7 @@ def read_text(
     delim = delimiter or _sniff_delimiter(lines)
     blocks = _blocks(lines, delim)
     spectra: list[Spectrum] = []
-    for k, (header, arr) in enumerate(blocks):
+    for k, (header, arr, inherited) in enumerate(blocks):
         ncol = arr.shape[1]
         if header is not None and len(header) != ncol:
             header = None
@@ -195,6 +225,8 @@ def read_text(
             n_scans=n_scans,
             metadata=meta,
         )
+        if inherited and header is not None:
+            spec.history.append({"step": INHERITED_HEADER, "header": list(header)})
         if spec.axis == "kinetic":
             hv = photon_energy if photon_energy is not None else AL_KALPHA_EV
             spec = spec.to_binding(hv)

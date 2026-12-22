@@ -23,7 +23,7 @@ from .core.constraints import DoubletSpec, PeakConstraints
 from .core.preprocessing import check_axis, estimate_noise
 from .core.region import RegionSpec
 from .database.rsf_library import load_rsf_library
-from .readers import read_spectra
+from .readers import inherited_header_note, read_spectra
 from .recipes import Recipe, builtin_recipe_names, load_recipe
 
 
@@ -549,6 +549,8 @@ def cmd_info(args: argparse.Namespace) -> int:
             print(f"{f}: cannot read ({exc})")
             continue
         print(f"{f}: {len(spectra)} spectrum/spectra")
+        if note := inherited_header_note(spectra):
+            print(f"  ! {note}")
         for s in spectra:
             ax = check_axis(s)
             noise = estimate_noise(s.energy, s.intensity)

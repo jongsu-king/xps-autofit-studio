@@ -32,7 +32,7 @@ from ..export.origin import write_origin_csv
 from ..export.plots import plot_candidates, plot_fit, plot_series
 from ..export.project import project_dict, save_project
 from ..export.tables import candidates_table, components_table, fit_table, write_xlsx
-from ..readers import read_spectra
+from ..readers import inherited_header_note, read_spectra
 from ..recipes import Recipe
 from .model_selection import SelectionResult, select_model
 from .series import composition_series, series_origin_columns
@@ -324,6 +324,8 @@ def fit_file(path: str | Path, recipe: Recipe, options: RunOptions) -> FileRepor
     spectra = read_spectra(path, **options.reader_kwargs)
     sample = spectra[0].metadata.get("sample") or path.stem
     report = FileReport(str(path), str(sample), len(spectra))
+    if note := inherited_header_note(spectra):
+        report.messages.append(note)
     pairs = match_regions(spectra, recipe, options.region_filter)
     if not pairs:
         report.messages.append("no recipe region matches the energy ranges in this file")

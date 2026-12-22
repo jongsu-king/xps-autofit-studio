@@ -122,6 +122,11 @@ def test_unreadable_file_is_reported_not_fatal(window, app, tmp_path):
     bad.write_text("nothing numeric here\n")
     assert window.load_files([str(bad)]) == []
     assert "cannot read" in window.log_panel.toPlainText()
+    rows = ["\n".join(f"{e - 0.1 * i:.1f},{100 + i}" for i in range(10)) for e in (290, 168)]
+    once = tmp_path / "once.csv"
+    once.write_text("BE,CPS\n" + "\n\n".join(rows))
+    assert len(window.load_files([str(once)])) == 2
+    assert "WARNING: once.csv: no header of their own" in window.log_panel.toPlainText()
 
 
 def test_threaded_runner_cleans_up(app):
