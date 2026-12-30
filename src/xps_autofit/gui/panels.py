@@ -40,7 +40,7 @@ from ..core.constraints import DoubletSpec, PeakConstraints
 from ..core.fitting import LINK_KINDS, LOSSES, FitResult
 from ..core.peak_shapes import SHAPES
 from ..core.quality import grade_fit
-from ..core.quantification import QuantResult
+from ..core.quantification import WITHHELD, QuantResult
 from ..core.region import RegionSpec
 from ..core.spectrum import Spectrum
 from ..core.uncertainty import BootstrapResult
@@ -1132,7 +1132,8 @@ class CompositionPanel(QWidget):
                 "atomic percentages appear here."
             )
             return
-        if quant.status == "OK":
+        if quant.calculated:
+            head += "WITHHELD. " if quant.status == WITHHELD else ""
             self.status.setText(f"{head}atomic % from {len(quant.entries)} region(s). {quant.note}")
         else:
             self.status.setText(f"{head}{quant.status}. {quant.note}")
@@ -1168,7 +1169,10 @@ class CompositionPanel(QWidget):
                 if missing:
                     item.setForeground(QColor(STATUS_COLORS["failed"]))
                 elif c == 1:
-                    item.setForeground(QColor(STATUS_COLORS["ok"]))
+                    held = quant.status == WITHHELD
+                    item.setForeground(QColor(STATUS_COLORS["withheld" if held else "ok"]))
+                elif e.withheld and c in (0, 4):  # the region and its area
+                    item.setForeground(QColor(STATUS_COLORS["withheld"]))
                 self.table.setItem(r, c, item)
 
     def copy_to_clipboard(self, selected_only: bool = False) -> str:

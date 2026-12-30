@@ -742,6 +742,7 @@ if you can share measured spectra for that, please open a discussion.
 | `withheld` | An area has no standard error, usually because a width or centre ended on its limit (named in the notes). Do not report the areas as they are: check whether that limit or that component is right for the sample, change the recipe and fit again |
 | `needs_review` | No model passed the physical checks. The reasons are listed under the fit |
 | `NOT_CALCULABLE` in the composition | A sensitivity factor is missing; add `rsf` to the region |
+| `WITHHELD` in the composition | An area in it has no standard error; the note names the region. Settle that region's fit first (see `withheld` above): every percentage depends on it |
 | Windows or macOS refuses to start the app | The builds are unsigned; see [Install](#install) |
 | No update check wanted (managed computers) | *Help > Check for updates at startup*, or set `XPS_AUTOFIT_NO_UPDATE_CHECK=1` |
 | Origin is not found on Windows | Set `XPS_AUTOFIT_ORIGIN` to the program's path |

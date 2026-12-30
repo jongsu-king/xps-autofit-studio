@@ -153,6 +153,10 @@ All notable changes to this project are documented here. The format follows
   tree and Models preview. The first notes name the components and the parameters at a
   limit. Model choice, values and grades are unchanged. `BatchReport.n_ok` no longer
   counts these results.
+- **A composition that uses such an area is `WITHHELD`, not `OK`**, with the region
+  named first in the note: summary tables, command line, PDF report, the app's
+  Composition tab, and the composition series (status column, axis label, a Status
+  column in the Origin file). The percentages are still calculated and unchanged.
 - CI measures coverage in one job (ubuntu, Python 3.12) instead of all nine:
   coverage tracing doubled the test time on Python 3.11 (45 s -> 92 s for the
   model-selection tests locally), and the Windows / 3.11 job had reached 70 minutes.

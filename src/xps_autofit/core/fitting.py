@@ -507,6 +507,10 @@ class FitResult:
     def majors(self) -> list[Component]:
         return [c for c in self.components if not c.is_minor]
 
+    def areas_without_errors(self) -> list[str]:
+        """Labels of the main components whose area has no standard error."""
+        return [c.label for c in self.majors() if c.area_err is None]
+
     def params_at_limit(self) -> list[str]:
         """Fitted parameters that ended on a limit of their range (``"C-O: center 286.200"``),
         the usual reason for a missing covariance."""

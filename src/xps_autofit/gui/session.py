@@ -254,6 +254,7 @@ class Session(QObject):
         sources: dict[str, str] = {}
         kinetic: dict[str, float] = {}
         samples: dict[str, np.ndarray] = {}
+        withheld: list[str] = []
         recipe = self.recipe
         hv_recipe = recipe.photon_energy if recipe is not None else None
         for k in self.siblings(key):
@@ -272,6 +273,8 @@ class Session(QObject):
             )
             rows.append((label, region.element, region.line, area, rsf))
             sources[label] = source
+            if result.areas_without_errors():
+                withheld.append(label)
             main = max(result.majors(), key=lambda c: c.area)
             hv = self.items[k].spectrum.photon_energy or hv_recipe or AL_KALPHA_EV
             kinetic[label] = float(hv - main.center)
@@ -282,12 +285,12 @@ class Session(QObject):
         if not rows:
             return None
         correction = recipe.quantification if recipe is not None else QuantCorrection()
-        quant = atomic_percent(rows, correction, kinetic)
+        quant = atomic_percent(rows, correction, kinetic, withheld)
         for e in quant.entries:
             e.rsf_source = sources.get(e.label, "")
             if e.kinetic_energy is None:
                 e.kinetic_energy = kinetic.get(e.label)
-        if quant.status == "OK" and len(samples) == len(rows):
+        if quant.calculated and len(samples) == len(rows):
             _propagate_samples(quant, samples)
         if any(s == "Scofield" for s in sources.values()):
             quant.note += f"; Scofield factors: {SCOFIELD_SOURCE}"

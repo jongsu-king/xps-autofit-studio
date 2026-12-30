@@ -67,11 +67,6 @@ class Candidate:
         return any(w.code == "structured_residual" for w in self.warnings)
 
     @property
-    def without_errors(self) -> list[str]:
-        """Labels of the main components whose area has no standard error."""
-        return [c.label for c in self.result.majors() if c.area_err is None]
-
-    @property
     def variant(self) -> str:
         return Variant(self.background_type, self.shape, self.background_mode).label
 
@@ -560,7 +555,7 @@ def withhold(best: Candidate, status: str) -> tuple[str, list[str]]:
     as ``ambiguous``).  The model and its values stay as they are.  ``needs_review`` is
     kept: a failed physical check is the more serious finding.
     """
-    missing = best.without_errors
+    missing = best.result.areas_without_errors()
     if not missing:
         return status, []
     notes = ["no standard error for the area of " + ", ".join(missing)]

@@ -374,6 +374,7 @@ def fit_file(path: str | Path, recipe: Recipe, options: RunOptions) -> FileRepor
     if library is None and recipe.rsf_library:
         library = load_rsf_library(recipe.rsf_library)
     quant_samples: dict[str, np.ndarray] = {}
+    quant_withheld: list[str] = []
     photo_lines: dict[str, float] = {}
     auger_regions: list[tuple[Spectrum, RegionSpec]] = []
     for spectrum, region in pairs:
@@ -412,6 +413,8 @@ def fit_file(path: str | Path, recipe: Recipe, options: RunOptions) -> FileRepor
             rsf, rsf_source = resolve_rsf(region.element, region.line, region.rsf, library)
             rsf_sources[region.name] = rsf_source
             quant_items.append((region.name, region.element, region.line, area, rsf))
+            if best.result.areas_without_errors():
+                quant_withheld.append(region.name)
             extra: dict[str, Any] = {"assignments": rr.assignments, "charge_shift_eV": shift}
             if options.bootstrap > 0:
                 boot = bootstrap(sel.spectrum, best.result, n=options.bootstrap, seed=sel.seed)
@@ -450,7 +453,9 @@ def fit_file(path: str | Path, recipe: Recipe, options: RunOptions) -> FileRepor
     if quant_items:
         hv = _photon_energy(spectra[0], recipe, options)
         kinetic = {name: hv - be for name, be in photo_lines.items()}
-        report.quantification = atomic_percent(quant_items, recipe.quantification, kinetic)
+        report.quantification = atomic_percent(
+            quant_items, recipe.quantification, kinetic, quant_withheld
+        )
         for e in report.quantification.entries:
             e.rsf_source = rsf_sources.get(e.label, "")
         if library is not None:
@@ -703,7 +708,7 @@ def write_summary(batch: BatchReport, options: RunOptions) -> dict[str, str]:
     fmts = set(options.formats)
     # Composition series (depth profile / sample series) when several files have one
     series_items = [(Path(f.path).stem, f.quantification) for f in batch.files]
-    if sum(1 for _s, q in series_items if q is not None and q.status == "OK") >= 2:
+    if sum(1 for _s, q in series_items if q is not None and q.calculated) >= 2:
         series = composition_series(series_items)
         tables["summary_series"] = series
         if "origin" in fmts:

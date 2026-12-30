@@ -4,17 +4,27 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+import numpy as np
 import pandas as pd
 import pytest
 
 import xps_autofit.automation.model_selection as ms
 from xps_autofit.automation.batch_fitting import RunOptions, run_batch
 from xps_autofit.automation.model_selection import Candidate, select_model, withhold
+from xps_autofit.automation.series import composition_series, sample_labels, series_origin_columns
 from xps_autofit.cli import _print_report
 from xps_autofit.core.constraints import Violation
+from xps_autofit.core.quantification import (
+    NOT_CALCULABLE,
+    WITHHELD,
+    atomic_percent,
+    atomic_percent_samples,
+)
+from xps_autofit.export.plots import plot_series
+from xps_autofit.export.report import composition_rows
 from xps_autofit.readers.vamas_reader import write_vamas
 from xps_autofit.recipes import load_recipe
-from xps_autofit.synthetic import p3ht_c1s, synthesize
+from xps_autofit.synthetic import p3ht_c1s, p3ht_s2p, synthesize
 
 
 def narrow_recipe():
@@ -40,10 +50,10 @@ def test_no_standard_errors_is_withheld(held):
     result = held.best.result
     assert not result.stats.errorbars and held.best.physical_ok
     assert held.status == "withheld"
-    assert held.best.without_errors == [c.label for c in result.majors()]
+    assert result.areas_without_errors() == [c.label for c in result.majors()]
     # the reason comes first: the app's log and Diagnostics tab show the first notes only
     assert held.notes[0].startswith("withheld: no standard error for the area of ")
-    assert all(label in held.notes[0] for label in held.best.without_errors)
+    assert all(label in held.notes[0] for label in result.areas_without_errors())
     assert "C-O: fwhm_g 0.800" in held.notes[1]
     assert held.to_dict()["status"] == "withheld"
 
@@ -60,7 +70,7 @@ def test_only_status_and_notes_change(c1s, held, monkeypatch):
 
 def test_standard_errors_leave_the_status_alone(c1s, c1s_region):
     sel = select_model(c1s, c1s_region, fixed_n=4, n_starts=1)
-    assert sel.best.result.stats.errorbars and sel.best.without_errors == []
+    assert sel.best.result.stats.errorbars and sel.best.result.areas_without_errors() == []
     assert sel.status == "ok" and not any("standard error" in n for n in sel.notes)
 
 
@@ -80,7 +90,8 @@ def test_one_missing_area_error_is_enough(c1s, c1s_region):
     first, *others = best.result.components
     partial = replace(best.result, components=[replace(first, area_err=None), *others])
     cand = Candidate(4, partial, [], [], "aicc", best.criterion_value)
-    assert withhold(cand, "ok")[0] == "withheld" and cand.without_errors == [first.label]
+    assert partial.areas_without_errors() == [first.label]
+    assert withhold(cand, "ok")[0] == "withheld"
 
 
 def test_failed_physics_stays_needs_review(c1s, monkeypatch):
@@ -107,3 +118,76 @@ def test_batch_and_command_line_show_it(c1s, tmp_path, capsys):
     text = capsys.readouterr().out
     assert "[    withheld] C 1s" in text
     assert "note: withheld: no standard error for the area of" in text
+
+
+# ------------------------------------------------------------------ composition
+AREAS = [("C 1s", "C", "1s", 3000.0, 1.0), ("S 2p", "S", "2p", 1677.0, 1.677)]
+
+
+def test_composition_with_a_withheld_area():
+    plain, held = atomic_percent(AREAS), atomic_percent(AREAS, withheld=["C 1s"])
+    assert plain.status == "OK" and plain.calculated
+    assert held.status == WITHHELD and held.calculated
+    # the shares are the same; the mark and the reason are added
+    assert [e.atomic_percent for e in held.entries] == [e.atomic_percent for e in plain.entries]
+    assert [e.withheld for e in held.entries] == [True, False]
+    assert held.note == "area without standard error: C 1s; " + plain.note
+    assert composition_rows(held) == composition_rows(plain)
+    # a missing sensitivity factor remains the more serious finding
+    no_rsf = [AREAS[0], ("Bi 4f", "Bi", "4f", 5.0, None)]
+    assert atomic_percent(no_rsf, withheld=["C 1s"]).status == NOT_CALCULABLE
+
+
+def test_bootstrap_does_not_lift_the_mark():
+    """Replicates still give intervals, but how well they cover such fits is untested."""
+    held = atomic_percent(AREAS, withheld=["S 2p"])
+    rng = np.random.default_rng(0)
+    samples = {"C 1s": rng.normal(3000, 30, 50), "S 2p": rng.normal(1677, 30, 50)}
+    assert atomic_percent_samples(held, samples) == 50
+    assert held.entries[0].atomic_percent_std is not None and held.status == WITHHELD
+
+
+def test_series_keeps_and_names_withheld_samples(tmp_path):
+    clean = [("a1", atomic_percent(AREAS)), ("a2", atomic_percent(AREAS))]
+    mixed = [clean[0], ("a2", atomic_percent(AREAS, withheld=["C 1s"])), ("a3", None)]
+    frame = composition_series(mixed)
+    assert list(frame["status"]) == ["OK", WITHHELD, "no fit"]
+    assert frame.loc[1, "C at%"] == frame.loc[0, "C at%"]
+    assert sample_labels(frame) == ["a1", "a2\n(withheld)", "a3"]
+    fig = plot_series(frame)
+    assert [t.get_text() for t in fig.axes[0].get_xticklabels()] == sample_labels(frame)
+    columns = series_origin_columns(frame)
+    assert columns[-1].long_name == "Status" and columns[-1].values[1] == WITHHELD
+    # nothing is added to a series without withheld samples
+    assert series_origin_columns(composition_series(clean))[-1].long_name == "Sample"
+
+
+def test_batch_composition_uses_the_mark(c1s, tmp_path, capsys):
+    s2p = synthesize(p3ht_s2p(True), seed=12)[0]
+    carbon = c1s.copy()
+    carbon.metadata.update({"species": "C", "transition": "1s"})
+    s2p.metadata.update({"species": "S", "transition": "2p"})
+    paths = [write_vamas(tmp_path / f"{name}.vms", [carbon, s2p]) for name in ("a1", "a2")]
+
+    def run(recipe, folder):
+        options = RunOptions(tmp_path / folder, formats=("csv", "png", "report"), n_starts=1)
+        return run_batch(paths, recipe, options)
+
+    held = run(narrow_recipe(), "held")
+    assert [r.status for r in held.files[0].regions] == ["withheld", "ok"]
+    assert [f.quantification.status for f in held.files] == [WITHHELD] * 2
+    table = pd.read_csv(tmp_path / "held" / "summary_quantification.csv")
+    assert set(table["status"]) == {WITHHELD}
+    assert table["note"].str.startswith("area without standard error: C 1s; ").all()
+    assert np.allclose(table.groupby("file")["atomic_percent"].sum(), 100.0)
+    # withheld samples still make a series
+    series = pd.read_csv(tmp_path / "held" / "summary_series.csv")
+    assert list(series["status"]) == [WITHHELD] * 2
+    assert (tmp_path / "held" / "composition_series.png").exists()
+    _print_report(held)
+    text = capsys.readouterr().out
+    assert "quantification: WITHHELD (area without standard error: C 1s;" in text
+    assert text.count("(area without standard error)") == 2  # C 1s of each file, not S 2p
+
+    free = run(load_recipe("p3ht"), "free")
+    assert [f.quantification.status for f in free.files] == ["OK"] * 2

@@ -354,7 +354,7 @@ def plot_series(
 ) -> Figure:
     """Atomic percent of every element against the sample order (a depth profile or a
     series), from :func:`xps_autofit.automation.series.composition_series`."""
-    from ..automation.series import series_elements
+    from ..automation.series import sample_labels, series_elements
 
     _check_style(style)
     look = _ORIGIN if style == "origin" else _CLASSIC
@@ -387,7 +387,9 @@ def plot_series(
         ax.set_xticks(x)
         labels = [str(s) for s in frame["sample"]]
         rotate = max((len(s) for s in labels), default=0) * n > 60
-        ax.set_xticklabels(labels, rotation=45 if rotate else 0, ha="right" if rotate else "center")
+        ax.set_xticklabels(
+            sample_labels(frame), rotation=45 if rotate else 0, ha="right" if rotate else "center"
+        )
         ax.set_xlabel("Sample", fontsize=9, color=look.text, **font)
         ax.set_ylabel("Atomic concentration (%)", fontsize=9, color=look.text, **font)
         ax.set_ylim(bottom=0)

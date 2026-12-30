@@ -386,7 +386,7 @@ class SeriesDialog(QDialog):
     ) -> None:
         import pyqtgraph as pg
 
-        from ..automation.series import series_elements
+        from ..automation.series import sample_labels, series_elements
         from ..export.plots import SERIES
 
         super().__init__(parent)
@@ -419,7 +419,7 @@ class SeriesDialog(QDialog):
         item.setLabel("bottom", "Sample", color="#000000")
         item.addLegend(offset=(-10, 10), labelTextColor="#000000")
         x = frame["index"].to_numpy(dtype=float)
-        item.getAxis("bottom").setTicks([[(float(i), str(s)) for i, s in zip(x, frame["sample"])]])
+        item.getAxis("bottom").setTicks([list(zip(x.tolist(), sample_labels(frame)))])
         self.curves = []
         for k, el in enumerate(series_elements(frame)):
             color = SERIES[k % len(SERIES)]

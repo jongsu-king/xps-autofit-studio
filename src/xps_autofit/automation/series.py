@@ -16,7 +16,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from ..core.quantification import QuantResult
+from ..core.quantification import WITHHELD, QuantResult
 from ..export.origin import OriginColumn
 
 SERIES_ORDERS = ("natural", "given")
@@ -39,7 +39,7 @@ def composition_series(
 
     Elements are ordered by their mean share over the series (largest first).
     Samples without a calculable composition keep their row with empty values, so a
-    missing cycle stays visible.
+    missing cycle stays visible; ``WITHHELD`` compositions keep their values.
     """
     if order not in SERIES_ORDERS:
         raise ValueError(f"order must be one of {SERIES_ORDERS}, got {order!r}")
@@ -49,7 +49,7 @@ def composition_series(
         values: dict[str, float] = {}
         variances: dict[str, float] = {}
         status = "no fit" if quant is None else quant.status
-        if quant is not None and quant.status == "OK":
+        if quant is not None and quant.calculated:
             for e in quant.entries:
                 if e.atomic_percent is None:
                     continue
@@ -87,9 +87,18 @@ def series_elements(frame: pd.DataFrame) -> list[str]:
     return [c[: -len(" at%")] for c in frame.columns if c.endswith(" at%")]
 
 
+def sample_labels(frame: pd.DataFrame) -> list[str]:
+    """Sample names for the axis of a plot; a withheld composition says so below the name."""
+    return [
+        f"{sample}\n(withheld)" if status == WITHHELD else str(sample)
+        for sample, status in zip(frame["sample"], frame["status"])
+    ]
+
+
 def series_origin_columns(frame: pd.DataFrame) -> list[OriginColumn]:
     """The series for Origin: sample index (X), one column per element and its error,
-    and the sample names as a text column at the end."""
+    and the sample names as a text column at the end, followed by the status when a
+    composition is withheld."""
     cols = [OriginColumn("Sample index", "", "X; sample order", frame["index"].to_numpy())]
     for el in series_elements(frame):
         cols.append(OriginColumn(el, "at.%", "atomic percent", frame[f"{el} at%"].to_numpy()))
@@ -98,4 +107,6 @@ def series_origin_columns(frame: pd.DataFrame) -> list[OriginColumn]:
                 OriginColumn(f"{el} error", "at.%", "1 sigma", frame[f"{el} err"].to_numpy())
             )
     cols.append(OriginColumn("Sample", "", "name", [str(s) for s in frame["sample"]]))
+    if (frame["status"] == WITHHELD).any():
+        cols.append(OriginColumn("Status", "", "composition", [str(s) for s in frame["status"]]))
     return cols

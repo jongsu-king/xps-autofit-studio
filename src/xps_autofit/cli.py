@@ -530,7 +530,8 @@ def _print_report(batch: BatchReport) -> None:
                 if e.atomic_percent_std is not None:
                     pct += f" ± {e.atomic_percent_std:.2f}"
                 rsf = f"{e.rsf:7.3f}" if e.rsf is not None else "      -"
-                print(f"      {e.label:<12} area {e.area:12.1f}  RSF {rsf}  {pct}")
+                held = "  (area without standard error)" if e.withheld else ""
+                print(f"      {e.label:<12} area {e.area:12.1f}  RSF {rsf}  {pct}{held}")
     if batch.summary_paths:
         print("\nsummary:")
         for name, path in batch.summary_paths.items():

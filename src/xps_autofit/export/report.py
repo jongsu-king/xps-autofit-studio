@@ -26,7 +26,7 @@ from matplotlib.backends.backend_pdf import PdfPages  # noqa: E402
 
 from .. import __version__  # noqa: E402
 from ..core.fitting import FitResult  # noqa: E402
-from ..core.quantification import QuantResult  # noqa: E402
+from ..core.quantification import WITHHELD, QuantResult  # noqa: E402
 from .plots import (  # noqa: E402
     DEFAULT_FIGURE_STYLE,
     _check_style,
@@ -283,7 +283,9 @@ def write_report(
             font,
         )
         y2 = y - 0.025 - h - 0.04
-        fig.text(0.07, y2, "Composition", fontsize=11, weight="bold", **font)
+        held = composition is not None and composition.status == WITHHELD
+        heading = "Composition (withheld)" if held else "Composition"
+        fig.text(0.07, y2, heading, fontsize=11, weight="bold", **font)
         crow = composition_rows(composition)
         h2 = _table_height(len(crow))
         ax = fig.add_axes((0.07, y2 - 0.013 - h2, 0.86, h2))

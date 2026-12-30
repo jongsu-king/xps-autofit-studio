@@ -56,7 +56,7 @@ from ..core.fitting import (
     specs_from_result,
 )
 from ..core.preprocessing import C1S_REFERENCE_WARNING
-from ..core.quantification import QuantCorrection
+from ..core.quantification import WITHHELD, QuantCorrection
 from ..core.region import CandidateLine
 from ..core.uncertainty import BootstrapResult, bootstrap
 from ..database.binding_energies import suggest_assignments
@@ -2554,13 +2554,16 @@ class MainWindow(QMainWindow):
 
     def composition_series_dialog(self) -> SeriesDialog | None:
         frame = self.composition_series_frame()
-        n_ok = int((frame["status"] == "OK").sum()) if len(frame.index) else 0
+        n_ok = int(frame["status"].isin(("OK", WITHHELD)).sum()) if len(frame.index) else 0
         if n_ok < 1:
             self.log(
                 "no file has a composition yet: fit the regions (FIT ALL) or IDENTIFY a survey"
             )
             return None
         self.log(f"composition series: {len(frame.index)} file(s), {n_ok} with a composition")
+        n_held = int((frame["status"] == WITHHELD).sum())
+        if n_held:
+            self.log(f"{n_held} of these withheld: an area has no standard error")
         dlg = SeriesDialog(
             frame, export=lambda origin: self.export_series_dialog(origin), parent=self
         )

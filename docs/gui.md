@@ -136,6 +136,8 @@ for the escape-depth / transmission correction (`algorithm.md`, section 12). The
 kinetic energy of each line, the atomic percentages and, when every region has a
 bootstrap, their standard deviations and 95 % intervals are listed; a missing
 factor makes the sample `NOT_CALCULABLE` and the row red rather than guessed.
+When an area has no standard error the line above the table starts with WITHHELD and
+names the region, and the percentages are orange instead of green.
 *Copy table* puts it on the clipboard. A survey that has been through IDENTIFY and
 has no fitted region shows its survey estimate here instead, marked as such.
 

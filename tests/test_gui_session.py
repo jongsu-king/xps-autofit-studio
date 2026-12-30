@@ -191,6 +191,32 @@ def test_withheld_fit_is_shown_and_survives_a_session(app, data_dir, tmp_path):
         assert win.lamp.label.text() == "WITHHELD"
         assert "WITHHELD" in win.diagnostics.toPlainText()
         assert "no standard error for the area of" in win.diagnostics.toPlainText()
+        # with the other region fitted normally the composition is withheld as a whole
+        other = next(k for k in keys if k != key)
+        s2p = select_model(
+            win.session.items[other].spectrum, narrow_recipe().region("S 2p"), fixed_n=2, n_starts=1
+        )
+        assert s2p.status == "ok"
+        win.use_recipe("p3ht")
+        win.session.set_selection(other, s2p)
+        app.processEvents()
+        quant = win.session.composition(key)
+        assert quant.status == "WITHHELD"
+        assert {e.label: e.withheld for e in quant.entries} == {"C 1s": True, "S 2p": False}
+        assert "WITHHELD. atomic % from 2 region(s)" in win.composition.status.text()
+        frame = win.composition_series_frame()
+        assert list(frame["status"]) == ["WITHHELD"] and frame["C at%"].notna().all()
+        dialog = win.composition_series_dialog()
+        assert dialog is not None and len(dialog.curves) == 2
+        assert "1 of these withheld" in win.log_panel.toPlainText()
+        dialog.close()
+        dialog.deleteLater()
+        # a manual refit keeps its own status but does not hide the missing errors here
+        win.session.set_manual(key, win.session.state(key).result, [])
+        app.processEvents()
+        assert win.session.state(key).status == "manual"
+        assert win.session.composition(key).status == "WITHHELD"
+        assert win.session.undo(key) and win.session.state(key).status == "withheld"
         path = save_session(tmp_path / "held", win.session)
     finally:
         dispose_window(win)

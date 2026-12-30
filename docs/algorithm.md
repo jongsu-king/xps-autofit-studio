@@ -399,6 +399,8 @@ cycles, ageing times, a batch) into one table: one row per sample in natural ord
 of the names (`cycle2` before `cycle10`), one atomic-percent column per element
 (regions of the same element summed) with its standard deviation when bootstrap
 replicates exist, and the samples without a composition kept as empty rows.
+`WITHHELD` compositions (section 12) keep their values; the `status` column and the
+axis label in the plot name them.
 `batch` writes it as `summary_series.csv` with `composition_series.png` (and an
 Origin file with `--formats origin`) whenever two or more files have a composition.
 
@@ -425,7 +427,11 @@ n_i = (A_i / D_i) / sum_j (A_j / D_j),      D_i = RSF_i * KE_i^(a + b)
 `RSF_i` is the recipe's relative sensitivity factor or, when the recipe gives
 none, the Scofield cross-section of the built-in table (the source is reported).
 A missing factor makes the sample `NOT_CALCULABLE` with the missing lines listed;
-no value is guessed. `KE_i = hv - BE_i` is the kinetic energy of the region's
+no value is guessed. If an area includes a component without a standard error
+(section 6), the percentages are calculated but the status is `WITHHELD` instead of
+`OK` and the note names the region: every share depends on every area. Bootstrap
+intervals do not change that status, because how well they cover the scatter of such
+fits has not been tested. `KE_i = hv - BE_i` is the kinetic energy of the region's
 largest line and the exponents `a` (escape depth, `lambda ~ KE^a`, 0.6-0.75) and
 `b` (analyser transmission, `T ~ KE^b`) come from the recipe's `quantification`
 block; both default to 0, i.e. no correction, which is right for instrument RSF

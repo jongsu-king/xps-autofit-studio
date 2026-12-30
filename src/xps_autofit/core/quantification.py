@@ -14,12 +14,15 @@ constant-analyser-energy mode).  The exponents are stated in every output.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
 
 NOT_CALCULABLE = "NOT_CALCULABLE"
+WITHHELD = "WITHHELD"
+"""Status of a composition that uses an area without a standard error."""
 
 
 @dataclass
@@ -86,6 +89,8 @@ class QuantEntry:
     """``KE ** (a + b)`` of :class:`QuantCorrection`; 1 without correction."""
     rsf_source: str = ""
     """Where the RSF came from (``recipe``, ``Scofield`` ...); informational."""
+    withheld: bool = False
+    """The area includes a component without a standard error."""
 
     @property
     def divisor(self) -> float | None:
@@ -105,6 +110,11 @@ class QuantResult:
     missing: list[str] = field(default_factory=list)
     note: str = ""
 
+    @property
+    def calculated(self) -> bool:
+        """Whether the entries carry atomic percentages (``OK`` or ``WITHHELD``)."""
+        return self.status in ("OK", WITHHELD)
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "status": self.status,
@@ -118,6 +128,7 @@ def atomic_percent(
     items: list[tuple[str, str | None, str | None, float, float | None]],
     correction: QuantCorrection | None = None,
     kinetic_energies: dict[str, float] | None = None,
+    withheld: Collection[str] = (),
 ) -> QuantResult:
     """Compute atomic percentages.
 
@@ -125,9 +136,14 @@ def atomic_percent(
     result is ``NOT_CALCULABLE`` and lists what is missing rather than guessing.
     With an active *correction*, ``kinetic_energies`` (eV, by label) must cover
     every entry; otherwise the result is ``NOT_CALCULABLE`` as well.
+
+    ``withheld`` names the entries whose area has no standard error.  The percentages
+    are calculated all the same, but the status is ``WITHHELD`` instead of ``OK``:
+    every share depends on every area.
     """
     entries = [
-        QuantEntry(label, el, line, float(area), rsf) for label, el, line, area, rsf in items
+        QuantEntry(label, el, line, float(area), rsf, withheld=label in withheld)
+        for label, el, line, area, rsf in items
     ]
     missing = [e.label for e in entries if e.rsf is None or e.rsf <= 0]
     if missing:
@@ -161,7 +177,13 @@ def atomic_percent(
         return QuantResult(NOT_CALCULABLE, entries, [], "total corrected area is zero")
     for e in entries:
         e.atomic_percent = 100.0 * (e.corrected or 0.0) / total
-    return QuantResult("OK", entries, [], "RSF-normalised areas; " + corr.describe())
+    note = "RSF-normalised areas; " + corr.describe()
+    held = [e.label for e in entries if e.withheld]
+    if held:
+        return QuantResult(
+            WITHHELD, entries, [], f"area without standard error: {', '.join(held)}; {note}"
+        )
+    return QuantResult("OK", entries, [], note)
 
 
 def atomic_percent_samples(result: QuantResult, samples: dict[str, np.ndarray]) -> int:
@@ -172,7 +194,7 @@ def atomic_percent_samples(result: QuantResult, samples: dict[str, np.ndarray]) 
     replicate count among the regions.  Entries are updated in place; returns the
     number of replicates used (0 when nothing could be propagated).
     """
-    if result.status != "OK" or not result.entries:
+    if not result.calculated or not result.entries:
         return 0
     arrays = []
     for e in result.entries:
