@@ -145,12 +145,12 @@ def estimate_noise(x: np.ndarray, y: np.ndarray, fwhm_hint: float = 1.0) -> Nois
         c0 = float(savgol_coeffs(window, 2)[window // 2])
         resid = yu - ys
         mad = float(np.median(np.abs(resid - np.median(resid))))
-        sigma = 1.4826 * mad / np.sqrt(max(1.0 - c0, 1e-6))
+        sigma = float(1.4826 * mad / np.sqrt(max(1.0 - c0, 1e-6)))
         method = "mad_of_savgol_residual_corrected"
     else:
         d = np.diff(yu)
         mad = float(np.median(np.abs(d - np.median(d)))) if d.size else 0.0
-        sigma = 1.4826 * mad / np.sqrt(2.0)
+        sigma = float(1.4826 * mad / np.sqrt(2.0))
         method = "mad_of_first_differences"
     baseline = float(np.percentile(y, 10))
     if sigma <= 0:
