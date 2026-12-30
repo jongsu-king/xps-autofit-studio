@@ -158,10 +158,17 @@ All notable changes to this project are documented here. The format follows
   Composition tab, and the composition series (status column, axis label, a Status
   column in the Origin file). The percentages are still calculated and unchanged.
 - **A charge correction whose reference position has no standard error is `withheld`.**
-  The shift is applied as before. New `charge_shift_status` (`ok`, `withheld`, empty
-  without a correction) next to `charge_shift_eV` in `summary_regions` and the project
+  The shift is applied as before. New `charge_shift_status` (`ok`, `needs_review`,
+  `withheld`, empty without a correction) next to `charge_shift_eV` in `summary_regions` and the project
   files; the command line, the PDF report, the app's log, each spectrum's history and
   session files say so as well.
+- **The charge reference is found by the pattern of the lines, not by its name alone.**
+  On a charged sample a neighbour can lie in the reference's window and take its name,
+  which put every energy of the file off by up to 1.9 eV with status `ok`. When another
+  line explains the region better, or the reference is missing, that line is used and
+  the correction is `needs_review`; so is a reference below 10 % of the region's area.
+  Shifts change only in those cases. A large line that the recipe does not list can be
+  taken for the reference; list it to avoid that (`docs/algorithm.md`, section 6).
 - CI measures coverage in one job (ubuntu, Python 3.12) instead of all nine:
   coverage tracing doubled the test time on Python 3.11 (45 s -> 92 s for the
   model-selection tests locally), and the Windows / 3.11 job had reached 70 minutes.

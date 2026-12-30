@@ -229,6 +229,13 @@ class Session(QObject):
             self.spectraChanged.emit()
         return had_result
 
+    def confirm_charge(self, key: str, reason: str) -> None:
+        """Record *reason* as a charge correction of 0 eV for the file of *key*; the
+        results stay."""
+        for k in self.siblings(key):
+            entry = {"step": "shift", "delta_eV": 0.0, "reason": reason}
+            self.items[k].spectrum.history.append(entry)
+
     def set_bootstrap(self, key: str, boot: BootstrapResult) -> None:
         st = self.state(key)
         st.bootstrap = boot

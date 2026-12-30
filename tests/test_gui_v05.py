@@ -128,8 +128,13 @@ def test_align_charge_shifts_the_file_and_refits(window, app, data_dir):
     assert s_main.center == pytest.approx(164.0, abs=0.05)
     assert "charge alignment" in window.log_panel.toPlainText()
     assert window.composition.table.rowCount() == 2
+    # The reference had no name on the charged data, so the correction asks for a look;
+    # confirming it on the refitted region removes the mark.
+    history = window.session.items[s2p].spectrum.history
+    assert "needs review: no line in the window of C-C/C-H" in history[-1]["reason"]
     assert not window.align_charge(moved.center), "already there: nothing to do"
     assert "nothing to align" in window.log_panel.toPlainText()
+    assert "needs review" not in history[-1]["reason"]
 
 
 def test_undo_redo_of_manual_edits(window, app, data_dir):

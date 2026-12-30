@@ -18,10 +18,10 @@ import pandas as pd
 
 from ..core.preprocessing import (
     C1S_REFERENCE_WARNING,
-    CHARGE_WITHHELD,
     charge_correct,
+    charge_issue,
+    marked_charge,
     smooth_for_detection,
-    withheld_charge,
 )
 from ..core.quantification import (
     QuantResult,
@@ -40,6 +40,7 @@ from ..export.project import project_dict, save_project
 from ..export.tables import candidates_table, components_table, fit_table, write_xlsx
 from ..readers import inherited_header_note, read_spectra
 from ..recipes import Recipe
+from .charge_reference import pick_reference
 from .model_selection import SelectionResult, select_model
 from .series import composition_series, series_origin_columns
 
@@ -128,8 +129,9 @@ class FileReport:
     regions: list[RegionReport] = field(default_factory=list)
     charge_shift_eV: float | None = None
     charge_shift_status: str | None = None
-    """``ok``, or ``withheld`` when the reference position has no standard error;
-    ``None`` without a charge correction."""
+    """``ok``, ``needs_review`` when it is in doubt which line is the reference,
+    ``withheld`` when its position has no standard error; ``None`` without a charge
+    correction."""
     quantification: QuantResult | None = None
     messages: list[str] = field(default_factory=list)
     report_pdf: str | None = None
@@ -314,18 +316,6 @@ def _reels_report(
     return rr
 
 
-def _pick_reference_component(selection: SelectionResult, component: str | None) -> Any:
-    best = selection.best
-    if best is None:
-        return None
-    majors = best.result.majors()
-    if component:
-        for c in majors:
-            if c.label.lower() == component.lower():
-                return c
-    return max(majors, key=lambda c: c.area) if majors else None
-
-
 def fit_file(path: str | Path, recipe: Recipe, options: RunOptions) -> FileReport:
     path = Path(path)
     out = Path(options.output_dir)
@@ -357,32 +347,38 @@ def fit_file(path: str | Path, recipe: Recipe, options: RunOptions) -> FileRepor
                 criterion=options.criterion,
                 seed=options.seed,
             )
-            comp = _pick_reference_component(sel, ref.component)
-            if comp is None:
+            comp, doubt = (
+                pick_reference(sel.best.result.components, ref_pair[1], ref.component, ref.value)
+                if sel.best is not None
+                else (None, "")
+            )
+            if sel.best is None or comp is None:
                 report.messages.append("charge reference fit failed; no correction applied")
             else:
                 shift = float(ref.value - comp.center)
-                held = comp.center_err is None
+                issue = charge_issue(comp.center_err, doubt)
                 corrected = []
                 for s in spectra:
                     s2, record = charge_correct(
-                        s, comp.center, ref.value, f"{ref.region} {comp.label}", held
+                        s, comp.center, ref.value, f"{ref.region} {comp.label}", issue
                     )
                     corrected.append(s2)
                 spectra = corrected
                 pairs = match_regions(spectra, recipe, options.region_filter)
                 report.charge_shift_eV = shift
-                report.charge_shift_status = "withheld" if held else "ok"
+                report.charge_shift_status = (
+                    "needs_review" if doubt else "withheld" if issue else "ok"
+                )
                 report.messages.append(
                     f"charge correction {shift:+.3f} eV using {ref.region} {comp.label}"
                 )
-                if held:
+                if issue:
                     report.messages.append(
-                        f"charge correction {CHARGE_WITHHELD}, and every binding energy of "
-                        "this file depends on it"
+                        f"charge correction {issue}; every binding energy of this file "
+                        "depends on it"
                     )
-                    limits = sel.best.result.params_at_limit() if sel.best else []
-                    if limits:
+                    limits = sel.best.result.params_at_limit()
+                    if limits and comp.center_err is None:
                         report.messages.append(
                             f"at the limit of the allowed range in the reference fit: "
                             f"{', '.join(limits)}"
@@ -489,7 +485,7 @@ def fit_file(path: str | Path, recipe: Recipe, options: RunOptions) -> FileRepor
         if quant_samples:
             atomic_percent_samples(report.quantification, quant_samples)
     if "report" in options.formats:
-        charge_note = withheld_charge(spectra[0].history) or ""
+        charge_note = marked_charge(spectra[0].history) or ""
         report.report_pdf = str(_write_file_report(path, report, recipe, options, charge_note))
     return report
 

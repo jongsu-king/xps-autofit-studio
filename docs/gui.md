@@ -114,8 +114,11 @@ AMBIGUOUS / WITHHELD / NEEDS REVIEW / FAILED / MANUAL FIT).
     to the project files, the regions that had a fit are refitted, and the
     adventitious-carbon caveat is logged. If the component's position has no standard
     error the shift is applied all the same, but the log, the history, the session file
-    and the PDF report call it withheld until the file is aligned on a position that has
-    one.
+    and the PDF report call it withheld. When no row is selected and the recipe's
+    reference is missing or does not fit the pattern of the lines (`algorithm.md`,
+    section 6), the line that fits best is proposed and the dialog, log, history and
+    report say that it needs review. Aligning again on a sound reference after the refit
+    removes either mark, also when nothing has to move.
 11. **Undo / Redo** (Ctrl+Z / Ctrl+Shift+Z, *Edit* menu) step through the manual
     edits of the displayed spectrum: drags, typed values, added or removed
     components and renames. A new AUTO FIT starts a new history.

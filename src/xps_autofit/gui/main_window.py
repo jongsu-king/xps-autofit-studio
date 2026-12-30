@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
 from .. import __version__
 from ..automation.band_offset import BandOffset, BandOffsetError, Value, kraut_offset
 from ..automation.batch_fitting import RunOptions, run_batch, write_region_outputs
+from ..automation.charge_reference import pick_reference
 from ..automation.edges import EdgeError
 from ..automation.identify import Identification, identify_elements
 from ..automation.model_selection import select_model, withhold
@@ -47,6 +48,7 @@ from ..automation.valence_band import VBEdge, VBEdgeError, find_vb_edge
 from ..core.constraints import check_physical
 from ..core.fitting import (
     LINK_KINDS,
+    Component,
     ComponentLink,
     ComponentSpec,
     FitError,
@@ -57,9 +59,9 @@ from ..core.fitting import (
 )
 from ..core.preprocessing import (
     C1S_REFERENCE_WARNING,
-    CHARGE_WITHHELD,
+    charge_issue,
     charge_reason,
-    withheld_charge,
+    marked_charge,
 )
 from ..core.quantification import WITHHELD, QuantCorrection
 from ..core.region import CandidateLine
@@ -1438,8 +1440,8 @@ class MainWindow(QMainWindow):
     # ---------------------------------------------------------- charge correction
     def align_charge_dialog(self) -> None:
         cur = self.current()
-        label = self._reference_component_label()
-        if cur is None or label is None:
+        comp, doubt = self._reference_component()
+        if cur is None or comp is None:
             self.log("fit the reference region (usually C 1s) and select its component first")
             return
         if self.runner.synchronous:
@@ -1451,36 +1453,39 @@ class MainWindow(QMainWindow):
         value, ok = QInputDialog.getDouble(
             self,
             "Charge alignment",
-            f"Reference binding energy for {label!r} (eV):",
+            (f"Needs review: {doubt}.\n\n" if doubt else "")
+            + f"Reference binding energy for {comp.label!r} (eV):",
             default,
             0.0,
             5000.0,
             2,
         )
         if ok:
-            self.align_charge(value, label)
+            self.align_charge(value)
 
-    def _reference_component_label(self) -> str | None:
-        """The component to align: the table selection, else the recipe's reference
-        component when it belongs to the displayed region, else the largest line."""
+    def _reference_component(self) -> tuple[Component | None, str]:
+        """The component to align - the table selection, else the recipe's reference
+        (:func:`pick_reference`) when it belongs to the displayed region, else the
+        largest line - and why that choice needs a look, if it does."""
         cur = self.current()
-        if cur is None:
-            return None
-        state = self.session.results.get(cur[0])
+        state = self.session.results.get(cur[0]) if cur is not None else None
         if state is None or state.result is None:
-            return None
+            return None, ""
         majors = state.result.majors()
         selected = self.components.selected_parent()
-        if selected and any(c.label == selected for c in majors):
-            return selected
+        for c in majors:
+            if c.label == selected:
+                return c, ""
         recipe = self.session.recipe
         if recipe is not None and recipe.charge_reference is not None and state.selection:
-            ref = recipe.charge_reference
-            if ref.component and state.selection.region.name.lower() == ref.region.lower():
-                for c in majors:
-                    if c.label.lower() == ref.component.lower():
-                        return c.label
-        return max(majors, key=lambda c: c.area).label if majors else None
+            ref, region = recipe.charge_reference, state.selection.region
+            if region.name.lower() == ref.region.lower():
+                return pick_reference(majors, region, ref.component, ref.value)
+        return max(majors, key=lambda c: c.area, default=None), ""
+
+    def _reference_component_label(self) -> str | None:
+        comp, _doubt = self._reference_component()
+        return comp.label if comp is not None else None
 
     def align_charge(self, reference: float, component: str | None = None) -> bool:
         """Shift every spectrum of the current file so that *component* (of the
@@ -1494,29 +1499,29 @@ class MainWindow(QMainWindow):
         if state is None or state.result is None:
             self.log("fit the reference region first")
             return False
-        label = component or self._reference_component_label()
-        comp = next((c for c in state.result.majors() if c.label == label), None)
+        comp, doubt = self._reference_component()
+        if component is not None:
+            comp, doubt = next((c for c in state.result.majors() if c.label == component), None), ""
         if comp is None:
-            self.log(f"no component called {label!r} in the displayed fit")
+            self.log(f"no component called {component!r} in the displayed fit")
             return False
         label = comp.label
         delta = float(reference - comp.center)
-        held = comp.center_err is None
-        lifts_mark = not held and withheld_charge(item.spectrum.history) is not None
-        if abs(delta) < 0.005 and not lifts_mark:  # below any energy step: no refit needed
+        issue = charge_issue(comp.center_err, doubt)
+        reason = charge_reason(label, comp.center, reference, issue)
+        if abs(delta) < 0.005:  # below any energy step: nothing worth refitting
             self.log(f"{label} already at {reference:.2f} eV; nothing to align")
+            if not issue and marked_charge(item.spectrum.history):
+                self.session.confirm_charge(key, reason)
+                self.log("charge correction confirmed; the earlier mark is removed")
             return False
-        reason = charge_reason(label, comp.center, reference, held)
         refit = self.session.shift_file(key, delta, reason)
         self.log(
             f"charge alignment {delta:+.3f} eV applied to {len(self.session.siblings(key))} "
             f"spectrum/spectra of {item.path.name} ({reason})"
         )
-        if held:
-            self.log(
-                f"charge correction {CHARGE_WITHHELD}, and every binding energy of this file "
-                "depends on it"
-            )
+        if issue:
+            self.log(f"charge correction {issue}; every binding energy of this file depends on it")
         if abs(reference - 284.8) < 0.05 or label.lower().startswith("c 1s"):
             self.log(C1S_REFERENCE_WARNING)
         self.select_key(key)
@@ -2699,7 +2704,7 @@ class MainWindow(QMainWindow):
             valence_bands=bands,
             ups=ups,
             reels=reels,
-            charge_note=withheld_charge(item.spectrum.history) or "",
+            charge_note=marked_charge(item.spectrum.history) or "",
         )
         self.settings_store.setValue("export_dir", str(p.parent))
         extra = f", {len(bands)} valence band(s)" if bands else ""

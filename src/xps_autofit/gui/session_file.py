@@ -20,7 +20,7 @@ from typing import Any
 
 from .. import __version__
 from ..automation.model_selection import Candidate, SelectionResult
-from ..core.preprocessing import estimate_noise, withheld_charge
+from ..core.preprocessing import estimate_noise, marked_charge
 from ..core.region import RegionSpec
 from ..export.project import load_project, project_dict, refit_from_project, save_project
 from .session import Session
@@ -53,8 +53,8 @@ def session_dict(session: Session) -> dict[str, Any]:
             "name": spec.name,
             "shift_eV": spectrum_shift(spec.history),
         }
-        if held := withheld_charge(spec.history):
-            entry["withheld_charge"] = held
+        if marked := marked_charge(spec.history):
+            entry["charge_note"] = marked
         st = session.results.get(key)
         if st is not None and st.result is not None:
             sel = st.as_selection()
@@ -190,7 +190,7 @@ def restore_session(
         wanted_shift = float(e.get("shift_eV", 0.0))
         have_shift = spectrum_shift(item.spectrum.history)
         if abs(wanted_shift - have_shift) > 1e-9:
-            reason = str(e.get("withheld_charge") or "session restore")
+            reason = str(e.get("charge_note") or "session restore")
             item.spectrum = item.spectrum.shift(wanted_shift - have_shift, reason)
         result = e.get("result")
         if not result:

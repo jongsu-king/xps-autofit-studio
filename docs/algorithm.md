@@ -266,6 +266,35 @@ scatter between scans, so the program does not do that.
 Criteria for weighted fits: `AIC = chi2 + 2k`, `AICc = AIC + 2k(k+1)/(n-k-1)`,
 `BIC = chi2 + k ln n`. For unweighted fits `chi2` is replaced by `n ln(RSS/n)`.
 
+### Charge reference
+
+`fit_file` first fits the region of the recipe's `charge_reference` and shifts every
+spectrum of the file so that the reference component sits at its value. Names come
+from the candidate windows, and a charged sample has moved out of them: a neighbour
+can carry the name of the reference while the reference itself, usually the largest
+line, has none. All lines of a region move together, so `automation/charge_reference.py`
+compares their pattern with the recipe:
+
+1. Every main component is tried as the reference: with it at the reference value, some
+   of the area falls in the windows of the other candidates, matched one to one.
+2. The component with the reference's name is used unless another one explains more area
+   or no component has the name. Then the one that explains most is used and
+   `charge_shift_status` is `needs_review`. Lines below 10 % of the area are not proposed.
+3. A named reference below 10 % of the area is used but also gets `needs_review`: it may
+   be a real trace of hydrocarbon or a shoulder of a larger line.
+
+On 434 fits with a known shift of up to 2 eV (seven synthetic C 1s data sets and
+measured scans of three polymers whose axis was moved) the reference was wrong by more
+than 0.2 eV in 170 with the name alone and in 49 with this rule, 35 of those with
+`needs_review`. Two cases remain:
+
+- A large line that the recipe does not list, a carbide for example, looks the same as
+  a charged sample and is taken for the reference (12 of 12 synthetic fits, all
+  `needs_review`). With the line among the recipe's candidates all 12 were right.
+- A reference that is a trace itself (6 % of the area) is not found on a charged sample,
+  and at -1.5 and -2 eV the status was `ok` although the shift was 1.6 eV off. Use
+  another reference for such samples.
+
 ## 7. Doublets
 
 A doublet is a single component. The minor line has `center = major + splitting`,

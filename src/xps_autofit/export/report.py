@@ -250,7 +250,7 @@ def write_report(
 ) -> Path:
     """Write the PDF and return its path: one summary page, one page per fitted region,
     one per valence-band maximum, one per UPS reading and one per REELS band gap.
-    ``charge_note`` (a withheld charge correction) goes above the tables."""
+    ``charge_note`` (a charge correction in doubt) goes above the tables."""
     _check_style(style)
     p = Path(path)
     family = origin_font_family() if style == "origin" else None
@@ -269,7 +269,7 @@ def write_report(
             f"File: {src.name}" + (f"  (folder {folder})" if folder else "") if src else "",
             f"Recipe: {recipe}" if recipe else "",
             f"XPS AutoFit Studio {__version__}, {stamp}",
-            charge_note[:1].upper() + charge_note[1:],
+            *textwrap.wrap(charge_note[:1].upper() + charge_note[1:], 105),
         ]
         y = 0.925
         for line in filter(None, lines):

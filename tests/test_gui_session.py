@@ -238,7 +238,7 @@ def test_charge_alignment_on_a_withheld_reference(app, data_dir, tmp_path, monke
     stays in the record until the file is aligned on a position with a standard error."""
     from tests.test_withheld import narrow_recipe
     from xps_autofit.automation.model_selection import select_model
-    from xps_autofit.core.preprocessing import CHARGE_WITHHELD, withheld_charge
+    from xps_autofit.core.preprocessing import CHARGE_WITHHELD, marked_charge
     from xps_autofit.export import report
 
     def fit(win, key, recipe):
@@ -257,7 +257,7 @@ def test_charge_alignment_on_a_withheld_reference(app, data_dir, tmp_path, monke
         assert win.align_charge(284.7, "C-C/C-H")
         assert f"charge correction {CHARGE_WITHHELD}" in win.log_panel.toPlainText()
         for k in keys:  # every spectrum of the file carries the mark
-            assert withheld_charge(win.session.items[k].spectrum.history)
+            assert marked_charge(win.session.items[k].spectrum.history)
         path = save_session(tmp_path / "aligned", win.session)
     finally:
         dispose_window(win)
@@ -272,17 +272,17 @@ def test_charge_alignment_on_a_withheld_reference(app, data_dir, tmp_path, monke
     try:
         restore_session(path, win.session)
         history = win.session.items[key].spectrum.history
-        assert withheld_charge(history), "the mark survives saving and reopening"
+        assert marked_charge(history), "the mark survives saving and reopening"
         fit(win, key, load_recipe("p3ht"))
         win.export_report(tmp_path / "a.pdf")
-        # aligning again on a normal fit removes it, even when hardly anything moves
+        # aligning again on a normal fit removes it, even when nothing has to move
         center = win.session.state(key).result.majors()[0].center
-        assert win.align_charge(center, "C-C/C-H")
-        assert withheld_charge(win.session.items[key].spectrum.history) is None
-        fit(win, key, load_recipe("p3ht"))
+        assert not win.align_charge(center, "C-C/C-H")
+        assert "the earlier mark is removed" in win.log_panel.toPlainText()
+        assert marked_charge(win.session.items[key].spectrum.history) is None
+        assert win.session.state(key).result is not None, "the fit stays"
         win.export_report(tmp_path / "b.pdf")
         assert notes[0].endswith(CHARGE_WITHHELD) and notes[1] == ""
-        assert not win.align_charge(center, "C-C/C-H"), "nothing left to do"
     finally:
         dispose_window(win)
         app.processEvents()

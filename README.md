@@ -536,9 +536,11 @@ Use `--no-charge-correction` to disable it; the applied shift is stored in every
 output. If the position of the reference component has no standard error, the shift is
 still applied but marked `withheld` (`charge_shift_status` in `summary_regions.csv` and
 the project files, a message on the command line, a line in the PDF report): every
-binding energy of that file depends on it. `ok` only says that the standard error
-exists, not that the right line was used - check the reference fit of samples that charge
-by more than a few tenths of an eV.
+binding energy of that file depends on it. On a charged sample the lines leave their
+windows and a neighbour can take the reference's name. When another line makes the pattern
+of the region fit the recipe better, or the reference is not found, that line is used
+instead and the status is `needs_review`, as it is for a reference below 10 % of the area:
+look at the reference region before using the energies ([docs/algorithm.md](docs/algorithm.md), section 6).
 
 ## Outputs
 

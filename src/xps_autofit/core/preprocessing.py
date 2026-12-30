@@ -22,7 +22,9 @@ C1S_REFERENCE_WARNING = (
 )
 
 CHARGE_WITHHELD = "withheld: the reference position has no standard error"
-"""Ends the reason of a charge correction whose reference position has no standard error."""
+"""Issue of a charge correction whose reference position has no standard error."""
+CHARGE_REVIEW = "needs review: "
+"""Starts the issue of a charge correction whose reference line is in doubt."""
 
 
 @dataclass
@@ -167,17 +169,26 @@ def estimate_noise(x: np.ndarray, y: np.ndarray, fwhm_hint: float = 1.0) -> Nois
     )
 
 
-def charge_reason(label: str, measured: float, reference: float, withheld: bool = False) -> str:
+def charge_issue(measured_err: float | None, doubt: str = "") -> str:
+    """What is wrong with a charge reference (``""``: nothing): ``doubt`` about which
+    line it is, or a position without standard error."""
+    if doubt:
+        return CHARGE_REVIEW + doubt
+    return CHARGE_WITHHELD if measured_err is None else ""
+
+
+def charge_reason(label: str, measured: float, reference: float, issue: str = "") -> str:
     """The reason written to a spectrum's history for a charge correction."""
     text = f"charge correction: {label or 'reference'} {measured:.3f} -> {reference:.3f} eV"
-    return f"{text}; {CHARGE_WITHHELD}" if withheld else text
+    return f"{text}; {issue}" if issue else text
 
 
-def withheld_charge(history: list[dict[str, Any]]) -> str | None:
-    """Reason of the last charge correction in *history* when it is withheld, else ``None``."""
+def marked_charge(history: list[dict[str, Any]]) -> str | None:
+    """Reason of the last charge correction in *history* when it names an issue
+    (:func:`charge_issue`), else ``None``."""
     reasons = [str(h.get("reason", "")) for h in history if h.get("step") == "shift"]
     last = next((r for r in reversed(reasons) if r.startswith("charge correction")), "")
-    return last if last.endswith(CHARGE_WITHHELD) else None
+    return last if f"; {CHARGE_WITHHELD}" in last or f"; {CHARGE_REVIEW}" in last else None
 
 
 def charge_correct(
@@ -185,14 +196,14 @@ def charge_correct(
     measured: float,
     reference: float,
     label: str = "",
-    withheld: bool = False,
+    issue: str = "",
 ) -> tuple[Spectrum, dict[str, Any]]:
     """Shift so that ``measured`` lands on ``reference``; returns the record of what was done.
 
-    ``withheld`` states in the reason that ``measured`` has no standard error.
+    ``issue`` (:func:`charge_issue`) is added to the reason.
     """
     delta = float(reference - measured)
-    reason = charge_reason(label, measured, reference, withheld)
+    reason = charge_reason(label, measured, reference, issue)
     record = {
         "step": "charge_correction",
         "reference_label": label,

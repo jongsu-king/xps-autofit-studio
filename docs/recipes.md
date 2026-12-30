@@ -10,7 +10,8 @@ charge_reference:              # optional
   region: C 1s                 # recipe region fitted first
   component: C-C/C-H           # label of the component used as reference (else the largest)
   value: 284.8                 # eV
-                               # a position without standard error marks the shift "withheld"
+                               # a position without standard error marks the shift "withheld",
+                               # a reference found by its pattern "needs_review"
 references:
   - citations for the candidate positions
 quantification:                # optional energy-dependent correction on top of the RSFs
