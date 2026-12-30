@@ -379,7 +379,7 @@ xps-autofit gui
 창 구성은 장비 소프트웨어를 따릅니다. 왼쪽에 시료 목록, 가운데에 실시간 스펙트럼(원본 데이터, 배경,
 끌 수 있는 중심선이 달린 성분, 포락선, ±1σ 띠가 있는 잔차, 커서 위치의 값), 오른쪽에 피팅 설정과
 Components / Models / Diagnostics / Composition 탭, 아래쪽에 기록 창과 상태 램프(IDLE, FITTING,
-CONVERGED, AMBIGUOUS, NEEDS REVIEW, FAILED, MANUAL FIT)가 있습니다. AUTO FIT은 명령줄과 같은 모델
+CONVERGED, AMBIGUOUS, WITHHELD, NEEDS REVIEW, FAILED, MANUAL FIT)가 있습니다. AUTO FIT은 명령줄과 같은 모델
 선택을 백그라운드 스레드에서 실행합니다. 중심선을 끌거나 칸을 고치거나 성분을 더하고 빼면 다시
 피팅합니다. UNCERTAINTY는 표시된 피팅을 부트스트랩하고, IDENTIFY는 서베이의 원소를 나열하고 선을
 표시하며, EXPORT와 BATCH는 명령줄과 똑같은 파일을 저장합니다. 파일과 폴더를 창에 끌어다 놓을 수 있고,
@@ -455,7 +455,7 @@ flowchart TD
     F --> G["물리 검사"]
     G -->|통과| H["AICc 또는 BIC<br/>단순한 모델 우선"]
     G -->|탈락| I["제외, 이유 기록"]
-    H --> J["ok, ambiguous, needs_review<br/>등급 A–E"]
+    H --> J["ok, ambiguous, withheld, needs_review<br/>등급 A–E"]
     I --> J
     J --> K["부트스트랩, 조성"]
     K --> L["표, 그림, 프로젝트 JSON"]
@@ -480,7 +480,8 @@ flowchart TD
 통과한 모델 중 AICc(기본값) 또는 BIC가 가장 낮은 모델을 고릅니다. 다음 모델이 2 이내이면 결과는
 `ambiguous`이고 더 단순한 모델을 보고합니다. 다만 단순한 모델의 잔차에 구조가 남고 복잡한 모델은 그렇지
 않으면 복잡한 모델을 고릅니다. 통과한 모델이 없으면 통계적으로 가장 좋은 모델을 `needs_review` 상태로
-돌려줍니다. 후보마다 A–E **등급**(카이제곱, 잔차 구조, 위반, 경고, 표준 오차, 축퇴, 수렴)과 감점 내역이
+돌려줍니다. 고른 모델의 면적에 표준 오차가 없으면 `ok`나 `ambiguous` 대신 `withheld`(보류)로 표시합니다.
+후보마다 A–E **등급**(카이제곱, 잔차 구조, 위반, 경고, 표준 오차, 축퇴, 수렴)과 감점 내역이
 붙으므로 일괄 처리 결과를 한눈에 가려 볼 수 있습니다. `background: {type: auto, mode: auto}`와
 `shape: auto`를 쓰면 배경과 피크 모양도 같은 방식으로 고릅니다.
 
@@ -678,6 +679,7 @@ S 2p3/2와 2p1/2를 서로 다른 화학종으로 해석하는 일이 없습니�
 | 다른 열을 읽음 | `--energy-col`, `--intensity-col`, 엑셀은 `--sheet`를 쓰십시오 |
 | 보고서에 `weighted=False` | 세기가 체류 시간과 스캔 수가 없는 cps이거나 임의 단위입니다. counts로 내보내거나, 실제로 counts이면 `--intensity-unit counts`를 지정하십시오 |
 | `ambiguous` | 두 모델이 여유 폭 안에 있습니다. Models 탭이나 `_models.csv`를 읽고, 화학적 근거로 선폭이나 후보를 제한하십시오 |
+| `withheld` | 면적에 표준 오차가 없습니다. 대개 선폭이나 중심이 허용 범위의 끝에 걸린 경우이며, 어느 값인지 notes에 나옵니다. 이 면적을 그대로 보고하지 말고, 그 범위나 성분이 시료에 맞는지 확인해 레시피를 고친 뒤 다시 피팅하십시오 |
 | `needs_review` | 물리 검사를 통과한 모델이 없습니다. 이유는 피팅 결과 아래에 나옵니다 |
 | 조성이 `NOT_CALCULABLE` | 감도 인자가 없습니다. 영역에 `rsf`를 추가하십시오 |
 | Windows나 macOS가 실행을 막음 | 서명되지 않은 빌드입니다. [설치](#설치)를 참고하십시오 |

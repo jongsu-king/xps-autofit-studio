@@ -253,6 +253,16 @@ status is `ambiguous`; if no model passes, the statistically best one is returne
 as `needs_review`. Every candidate, with its statistics and its reasons for
 rejection, is kept in the project file and the `_models.csv` table.
 
+A chosen model in which an area has no standard error is returned as `withheld`
+instead of `ok` or `ambiguous` (`needs_review` is kept). This happens when the
+covariance matrix cannot be computed, usually because a width or a centre ended on
+the limit of its allowed range; the first notes name the components and those
+parameters. The model and its values are unchanged, but nothing says how far the
+areas can move, and the 3-sigma area check of section 5 could not run. Fixing the
+parameters at their limits and refitting usually gives standard errors, but on 50
+pairs of repeated scans of one polymer they were two to six times smaller than the
+scatter between scans, so the program does not do that.
+
 Criteria for weighted fits: `AIC = chi2 + 2k`, `AICc = AIC + 2k(k+1)/(n-k-1)`,
 `BIC = chi2 + k ln n`. For unweighted fits `chi2` is replaced by `n ln(RSS/n)`.
 

@@ -36,7 +36,7 @@ from ..automation.band_offset import BandOffset, BandOffsetError, Value, kraut_o
 from ..automation.batch_fitting import RunOptions, run_batch, write_region_outputs
 from ..automation.edges import EdgeError
 from ..automation.identify import Identification, identify_elements
-from ..automation.model_selection import select_model
+from ..automation.model_selection import select_model, withhold
 from ..automation.peak_detection import residual_peak
 from ..automation.reels import REELSError, REELSResult, find_reels
 from ..automation.series import composition_series, series_origin_columns
@@ -1908,7 +1908,7 @@ class MainWindow(QMainWindow):
         self.components.show_result(
             cand.result, region.element if region else None, region.line if region else None
         )
-        status = "ok" if cand.physical_ok else "needs_review"
+        status, _reason = withhold(cand, "ok" if cand.physical_ok else "needs_review")
         self.diagnostics.display(cand.result, state.selection, status)
 
     # ------------------------------------------------------------- identification

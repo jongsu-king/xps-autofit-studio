@@ -147,7 +147,7 @@ def test_needs_review_when_nothing_is_physical():
     region.range = (100.0, 110.0)
     region.candidates = []
     sel = select_model(spec, region)
-    assert sel.status in ("needs_review", "ambiguous", "ok")
+    assert sel.status in ("needs_review", "withheld", "ambiguous", "ok")
     if sel.status == "needs_review":
         assert sel.best is not None and sel.best.violations
 

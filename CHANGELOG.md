@@ -146,6 +146,13 @@ All notable changes to this project are documented here. The format follows
   without a fit (or a valence band) is shown.
 
 ### Changed
+- **Fits without standard errors are `withheld`, not `ok`.** When an area of the chosen
+  model has no standard error (no covariance matrix, usually because a width or centre
+  ended on its limit) the status is `withheld` in place of `ok` or `ambiguous`, in the
+  tables, project files, report and command line, and WITHHELD on the app's lamp, sample
+  tree and Models preview. The first notes name the components and the parameters at a
+  limit. Model choice, values and grades are unchanged. `BatchReport.n_ok` no longer
+  counts these results.
 - CI measures coverage in one job (ubuntu, Python 3.12) instead of all nine:
   coverage tracing doubled the test time on Python 3.11 (45 s -> 92 s for the
   model-selection tests locally), and the Windows / 3.11 job had reached 70 minutes.

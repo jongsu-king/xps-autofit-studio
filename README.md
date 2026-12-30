@@ -390,7 +390,7 @@ The window follows the layout of instrument software: a sample tree on the left,
 the live spectrum in the centre (raw data, background, components with draggable
 centre lines, envelope, residual with the ±1σ band, cursor readout), fit settings
 and the Components / Models / Diagnostics / Composition tabs on the right, a log at the bottom
-and a status lamp (IDLE, FITTING, CONVERGED, AMBIGUOUS, NEEDS REVIEW, FAILED, MANUAL FIT).
+and a status lamp (IDLE, FITTING, CONVERGED, AMBIGUOUS, WITHHELD, NEEDS REVIEW, FAILED, MANUAL FIT).
 AUTO FIT runs the same model selection as the command line in a background
 thread; dragging a centre line, editing a cell or adding / removing a component
 refits; UNCERTAINTY bootstraps the displayed fit; IDENTIFY lists the elements of a
@@ -470,7 +470,7 @@ flowchart TD
     F --> G["Physical checks"]
     G -->|pass| H["AICc or BIC<br/>with parsimony margin"]
     G -->|fail| I["Rejected, reason kept"]
-    H --> J["ok, ambiguous or needs_review<br/>grade A to E"]
+    H --> J["ok, ambiguous, withheld or needs_review<br/>grade A to E"]
     I --> J
     J --> K["Bootstrap, composition"]
     K --> L["Tables, figures, project JSON"]
@@ -497,11 +497,12 @@ Among the accepted models the lowest AICc (default) or BIC wins. If the next mod
 is within 2 units the result is `ambiguous` and the simpler model is reported -
 unless the simpler model leaves a structured residual and the richer one does not.
 If nothing passes, the statistically best model is returned with status
-`needs_review`. Each candidate also receives a **grade** A-E (chi-square, residual
-structure, violations, warnings, standard errors, degeneracy, convergence) with its
-deductions listed, so a batch can be triaged at a glance. With `background:
-{type: auto, mode: auto}` and `shape: auto` the background and the line shape are
-chosen the same way.
+`needs_review`. If an area of the chosen model has no standard error, the result is
+`withheld` instead of `ok` or `ambiguous`. Each candidate also receives a **grade**
+A-E (chi-square, residual structure, violations, warnings, standard errors,
+degeneracy, convergence) with its deductions listed, so a batch can be triaged at a
+glance. With `background: {type: auto, mode: auto}` and `shape: auto` the background
+and the line shape are chosen the same way.
 
 Doublets are one component: the minor line is tied to the major by
 `center + splitting`, `area * ratio` and shared widths, so S 2p3/2 and 2p1/2 are
@@ -738,6 +739,7 @@ if you can share measured spectra for that, please open a discussion.
 | Wrong column read | `--energy-col`, `--intensity-col` and, for Excel, `--sheet` |
 | `weighted=False` in the report | The intensity is in cps without dwell time and scans, or arbitrary. Export counts, or give `--intensity-unit counts` if they are counts |
 | `ambiguous` | Two models are within the margin. Read the Models tab or `_models.csv`; constrain widths or candidates from chemistry |
+| `withheld` | An area has no standard error, usually because a width or centre ended on its limit (named in the notes). Do not report the areas as they are: check whether that limit or that component is right for the sample, change the recipe and fit again |
 | `needs_review` | No model passed the physical checks. The reasons are listed under the fit |
 | `NOT_CALCULABLE` in the composition | A sensitivity factor is missing; add `rsf` to the region |
 | Windows or macOS refuses to start the app | The builds are unsigned; see [Install](#install) |

@@ -7,7 +7,9 @@ passes the physical checks is kept (the lowest overall when none passes; see
 :func:`pick_start`).  Models are then ranked by AICc (or BIC) *among those that pass the physical
 checks* in :func:`check_physical`, with a parsimony margin.  If no model passes, the
 statistically best one is returned with status ``needs_review``; if another valid
-model lies within the margin the status is ``ambiguous``.
+model lies within the margin the status is ``ambiguous``.  A chosen model whose areas
+have no standard error is returned with status ``withheld`` in place of ``ok`` or
+``ambiguous``.
 """
 
 from __future__ import annotations
@@ -63,6 +65,11 @@ class Candidate:
     @property
     def structured_residual(self) -> bool:
         return any(w.code == "structured_residual" for w in self.warnings)
+
+    @property
+    def without_errors(self) -> list[str]:
+        """Labels of the main components whose area has no standard error."""
+        return [c.label for c in self.result.majors() if c.area_err is None]
 
     @property
     def variant(self) -> str:
@@ -537,11 +544,33 @@ def select_model(
         )
 
     best_c, status, why = choose(candidates, region.min_improvement)
-    notes.extend(why)
+    status, held = withhold(best_c, status)
+    notes = held + notes + why
     bg, noise, detected = per_variant[best_c.variant]
     return SelectionResult(
         region, spec, bg, noise, detected, candidates, best_c, status, base_seed, notes
     )
+
+
+def withhold(best: Candidate, status: str) -> tuple[str, list[str]]:
+    """``withheld`` and the reason when an area of ``best`` has no standard error.
+
+    Without errors nothing says how far the areas can move, and the 3-sigma area check
+    of :func:`check_physical` could not run, so the result must not pass as ``ok`` (nor
+    as ``ambiguous``).  The model and its values stay as they are.  ``needs_review`` is
+    kept: a failed physical check is the more serious finding.
+    """
+    missing = best.without_errors
+    if not missing:
+        return status, []
+    notes = ["no standard error for the area of " + ", ".join(missing)]
+    if status != "needs_review":
+        status = "withheld"
+        notes[0] = "withheld: " + notes[0]
+    limits = best.result.params_at_limit()
+    if limits:
+        notes.append("at the limit of the allowed range: " + ", ".join(limits))
+    return status, notes
 
 
 def choose(candidates: list[Candidate], min_improvement: float) -> tuple[Candidate, str, list[str]]:

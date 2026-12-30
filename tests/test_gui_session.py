@@ -19,6 +19,7 @@ from tests.qt_helpers import dispose_window  # noqa: E402
 from xps_autofit.gui.main_window import MainWindow  # noqa: E402
 from xps_autofit.gui.session_file import SESSION_FORMAT, restore_session, save_session  # noqa: E402
 from xps_autofit.gui.theme import apply_theme  # noqa: E402
+from xps_autofit.recipes import load_recipe  # noqa: E402
 from xps_autofit.synthetic import example_dataset  # noqa: E402
 
 
@@ -169,3 +170,63 @@ def test_session_restore_tolerates_missing_files_and_bad_input(app, data_dir, tm
         assert fresh.settings.recipe_combo.currentIndex() == 0
     finally:
         dispose_window(fresh)
+
+
+def test_withheld_fit_is_shown_and_survives_a_session(app, data_dir, tmp_path):
+    """A fit without standard errors shows WITHHELD (lamp, sample tree, Diagnostics,
+    Models preview) and comes back as such from a session file."""
+    from tests.test_withheld import narrow_recipe
+    from xps_autofit.automation.model_selection import select_model
+
+    win = _window(app)
+    try:
+        keys = win.load_files([str(data_dir / "p3ht_aged_multi.vms")])
+        key = next(k for k in keys if "C 1s" in win.session.items[k].display_name)
+        win.select_key(key)
+        spec = win.session.items[key].spectrum
+        region = narrow_recipe().region("C 1s")
+        win.session.set_selection(key, select_model(spec, region, fixed_n=4, n_starts=1))
+        app.processEvents()
+        assert win.session.state(key).status == "withheld"
+        assert win.lamp.label.text() == "WITHHELD"
+        assert "WITHHELD" in win.diagnostics.toPlainText()
+        assert "no standard error for the area of" in win.diagnostics.toPlainText()
+        path = save_session(tmp_path / "held", win.session)
+    finally:
+        dispose_window(win)
+        app.processEvents()
+    win2 = _window(app)
+    try:
+        restore_session(path, win2.session)
+        win2.select_key(key)
+        app.processEvents()
+        assert win2.session.state(key).status == "withheld"
+        assert win2.lamp.label.text() == "WITHHELD"
+    finally:
+        dispose_window(win2)
+        app.processEvents()
+
+
+def test_model_preview_marks_candidates_without_errors(app, data_dir):
+    """A row of the Models tab that has no standard errors is not shown as converged."""
+    from tests.test_withheld import narrow_recipe
+    from xps_autofit.automation.model_selection import select_model
+
+    win = _window(app)
+    try:
+        keys = win.load_files([str(data_dir / "p3ht_aged_multi.vms")])
+        key = next(k for k in keys if "C 1s" in win.session.items[k].display_name)
+        win.select_key(key)
+        spec, recipe = win.session.items[key].spectrum, narrow_recipe()
+        sel = select_model(spec, recipe.region("C 1s"), fixed_n=4, n_starts=1)
+        free = select_model(spec, load_recipe("p3ht").region("C 1s"), fixed_n=4, n_starts=1)
+        assert free.status == "ok"
+        free.candidates.append(sel.best)
+        win.session.set_selection(key, free)
+        app.processEvents()
+        assert "CONVERGED" in win.diagnostics.toPlainText()
+        win._show_model(1)
+        assert "WITHHELD" in win.diagnostics.toPlainText()
+    finally:
+        dispose_window(win)
+        app.processEvents()

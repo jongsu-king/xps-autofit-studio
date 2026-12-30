@@ -8,7 +8,7 @@ xps-autofit gui
 The window follows the layout of instrument software: samples on the left, the
 live spectrum in the centre, fit settings and result tables on the right, a log at
 the bottom and a status lamp in the status bar (IDLE / FITTING / CONVERGED /
-AMBIGUOUS / NEEDS REVIEW / FAILED / MANUAL FIT).
+AMBIGUOUS / WITHHELD / NEEDS REVIEW / FAILED / MANUAL FIT).
 
 ![Main window after an automatic fit of a Cu 2p3/2 region](images/gui_main_cu2p.png)
 

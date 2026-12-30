@@ -507,6 +507,22 @@ class FitResult:
     def majors(self) -> list[Component]:
         return [c for c in self.components if not c.is_minor]
 
+    def params_at_limit(self) -> list[str]:
+        """Fitted parameters that ended on a limit of their range (``"C-O: center 286.200"``),
+        the usual reason for a missing covariance."""
+        out: list[str] = []
+        for name, p in self.params.items():
+            value, lo, hi = p["value"], p["min"], p["max"]
+            if not p["vary"] or p["expr"] is not None or value is None:
+                continue
+            span = hi - lo if lo is not None and hi is not None else 1.0
+            if any(b is not None and abs(value - b) < 1e-6 * span for b in (lo, hi)):
+                key, _, kind = name.partition("_")
+                index = key.strip("cm")
+                label = self.specs[int(index)].label if index.isdigit() else "background"
+                out.append(f"{label}: {kind} {value:.3f}")
+        return out
+
     @property
     def total_area(self) -> float:
         return float(sum(c.area for c in self.components))
