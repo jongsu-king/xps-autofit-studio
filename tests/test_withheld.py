@@ -14,6 +14,7 @@ from xps_autofit.automation.model_selection import Candidate, select_model, with
 from xps_autofit.automation.series import composition_series, sample_labels, series_origin_columns
 from xps_autofit.cli import _print_report
 from xps_autofit.core.constraints import Violation
+from xps_autofit.core.preprocessing import CHARGE_WITHHELD, charge_correct, withheld_charge
 from xps_autofit.core.quantification import (
     NOT_CALCULABLE,
     WITHHELD,
@@ -21,6 +22,7 @@ from xps_autofit.core.quantification import (
     atomic_percent_samples,
 )
 from xps_autofit.export.plots import plot_series
+from xps_autofit.export.project import load_project
 from xps_autofit.export.report import composition_rows
 from xps_autofit.readers.vamas_reader import write_vamas
 from xps_autofit.recipes import load_recipe
@@ -191,3 +193,53 @@ def test_batch_composition_uses_the_mark(c1s, tmp_path, capsys):
 
     free = run(load_recipe("p3ht"), "free")
     assert [f.quantification.status for f in free.files] == ["OK"] * 2
+
+
+# ------------------------------------------------------------------ charge correction
+def test_charge_correction_record_carries_the_mark(c1s):
+    plain, _ = charge_correct(c1s, 285.1, 284.8, "C 1s C-C")
+    held, _ = charge_correct(c1s, 285.1, 284.8, "C 1s C-C", withheld=True)
+    assert np.array_equal(plain.energy, held.energy), "the shift itself is the same"
+    reason = "charge correction: C 1s C-C 285.100 -> 284.800 eV"
+    assert plain.history[-1]["reason"] == reason and withheld_charge(plain.history) is None
+    assert withheld_charge(held.history) == f"{reason}; {CHARGE_WITHHELD}"
+    # other shifts do not hide it; a later correction with a standard error replaces it
+    assert withheld_charge(held.shift(0.1, "manual").history) is not None
+    assert withheld_charge(charge_correct(held, 284.9, 284.8, "C 1s")[0].history) is None
+
+
+def test_batch_marks_a_withheld_charge_reference(c1s, tmp_path, capsys):
+    s2p = synthesize(p3ht_s2p(True), seed=12)[0]
+    s2p.metadata.update({"species": "S", "transition": "2p"})
+    carbon = c1s.copy()
+    carbon.metadata.update({"species": "C", "transition": "1s"})
+    path = write_vamas(tmp_path / "a1.vms", [carbon, s2p])
+
+    def run(recipe, folder, **kwargs):
+        options = RunOptions(tmp_path / folder, formats=("csv", "json"), n_starts=1, **kwargs)
+        batch = run_batch([path], recipe, options)
+        project = load_project(tmp_path / folder / "a1__S_2p.json")
+        table = pd.read_csv(tmp_path / folder / "summary_regions.csv")
+        return batch, project, table
+
+    held, project, table = run(narrow_recipe(), "held")
+    file = held.files[0]
+    assert file.charge_shift_eV is not None and file.charge_shift_status == "withheld"
+    # S 2p itself is fitted normally; its energies still depend on the reference
+    assert [r.status for r in file.regions] == ["withheld", "ok"]
+    assert list(table["charge_shift_status"]) == ["withheld"] * 2
+    assert project["charge_shift_status"] == "withheld"
+    assert withheld_charge(project["original_spectrum"]["history"])
+    _print_report(held)
+    text = capsys.readouterr().out
+    assert f"! charge correction {CHARGE_WITHHELD}" in text
+    assert "! at the limit of the allowed range in the reference fit: " in text
+
+    free, project, table = run(load_recipe("p3ht"), "free")
+    assert free.files[0].charge_shift_status == "ok"
+    assert list(table["charge_shift_status"]) == ["ok"] * 2
+    assert withheld_charge(project["original_spectrum"]["history"]) is None
+    assert not any("standard error" in m for m in free.files[0].messages)
+
+    off, _project, table = run(narrow_recipe(), "off", charge_correct=False)
+    assert off.files[0].charge_shift_status is None and table["charge_shift_status"].isna().all()

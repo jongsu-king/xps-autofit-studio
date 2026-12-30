@@ -533,7 +533,12 @@ Recipes may define a charge reference (for example adventitious C 1s at 284.8 eV
 It is applied only when that region is present and prints a warning every time:
 the adventitious-carbon position varies between samples (Greczynski & Hultman 2020).
 Use `--no-charge-correction` to disable it; the applied shift is stored in every
-output.
+output. If the position of the reference component has no standard error, the shift is
+still applied but marked `withheld` (`charge_shift_status` in `summary_regions.csv` and
+the project files, a message on the command line, a line in the PDF report): every
+binding energy of that file depends on it. `ok` only says that the standard error
+exists, not that the right line was used - check the reference fit of samples that charge
+by more than a few tenths of an eV.
 
 ## Outputs
 

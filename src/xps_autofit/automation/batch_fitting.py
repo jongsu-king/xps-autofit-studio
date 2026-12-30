@@ -16,7 +16,13 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from ..core.preprocessing import C1S_REFERENCE_WARNING, charge_correct, smooth_for_detection
+from ..core.preprocessing import (
+    C1S_REFERENCE_WARNING,
+    CHARGE_WITHHELD,
+    charge_correct,
+    smooth_for_detection,
+    withheld_charge,
+)
 from ..core.quantification import (
     QuantResult,
     atomic_percent,
@@ -121,6 +127,9 @@ class FileReport:
     n_spectra: int
     regions: list[RegionReport] = field(default_factory=list)
     charge_shift_eV: float | None = None
+    charge_shift_status: str | None = None
+    """``ok``, or ``withheld`` when the reference position has no standard error;
+    ``None`` without a charge correction."""
     quantification: QuantResult | None = None
     messages: list[str] = field(default_factory=list)
     report_pdf: str | None = None
@@ -353,18 +362,31 @@ def fit_file(path: str | Path, recipe: Recipe, options: RunOptions) -> FileRepor
                 report.messages.append("charge reference fit failed; no correction applied")
             else:
                 shift = float(ref.value - comp.center)
+                held = comp.center_err is None
                 corrected = []
                 for s in spectra:
                     s2, record = charge_correct(
-                        s, comp.center, ref.value, f"{ref.region} {comp.label}"
+                        s, comp.center, ref.value, f"{ref.region} {comp.label}", held
                     )
                     corrected.append(s2)
                 spectra = corrected
                 pairs = match_regions(spectra, recipe, options.region_filter)
                 report.charge_shift_eV = shift
+                report.charge_shift_status = "withheld" if held else "ok"
                 report.messages.append(
                     f"charge correction {shift:+.3f} eV using {ref.region} {comp.label}"
                 )
+                if held:
+                    report.messages.append(
+                        f"charge correction {CHARGE_WITHHELD}, and every binding energy of "
+                        "this file depends on it"
+                    )
+                    limits = sel.best.result.params_at_limit() if sel.best else []
+                    if limits:
+                        report.messages.append(
+                            f"at the limit of the allowed range in the reference fit: "
+                            f"{', '.join(limits)}"
+                        )
                 report.messages.append(C1S_REFERENCE_WARNING)
 
     # ---- regions --------------------------------------------------------------------
@@ -415,7 +437,11 @@ def fit_file(path: str | Path, recipe: Recipe, options: RunOptions) -> FileRepor
             quant_items.append((region.name, region.element, region.line, area, rsf))
             if best.result.areas_without_errors():
                 quant_withheld.append(region.name)
-            extra: dict[str, Any] = {"assignments": rr.assignments, "charge_shift_eV": shift}
+            extra: dict[str, Any] = {
+                "assignments": rr.assignments,
+                "charge_shift_eV": shift,
+                "charge_shift_status": report.charge_shift_status,
+            }
             if options.bootstrap > 0:
                 boot = bootstrap(sel.spectrum, best.result, n=options.bootstrap, seed=sel.seed)
                 extra["bootstrap"] = boot.to_dict()
@@ -463,11 +489,14 @@ def fit_file(path: str | Path, recipe: Recipe, options: RunOptions) -> FileRepor
         if quant_samples:
             atomic_percent_samples(report.quantification, quant_samples)
     if "report" in options.formats:
-        report.report_pdf = str(_write_file_report(path, report, recipe, options))
+        charge_note = withheld_charge(spectra[0].history) or ""
+        report.report_pdf = str(_write_file_report(path, report, recipe, options, charge_note))
     return report
 
 
-def _write_file_report(path: Path, report: FileReport, recipe: Recipe, options: RunOptions) -> Path:
+def _write_file_report(
+    path: Path, report: FileReport, recipe: Recipe, options: RunOptions, charge_note: str = ""
+) -> Path:
     from ..export.report import ReportREELS, ReportRegion, ReportUPS, ReportVB, write_report
 
     regions = []
@@ -519,6 +548,7 @@ def _write_file_report(path: Path, report: FileReport, recipe: Recipe, options: 
         valence_bands=bands,
         ups=ups,
         reels=reels,
+        charge_note=charge_note,
     )
 
 
@@ -633,6 +663,7 @@ def write_summary(batch: BatchReport, options: RunOptions) -> dict[str, str]:
                 "status": r.status,
                 "n_components": r.n_components,
                 "charge_shift_eV": f.charge_shift_eV,
+                "charge_shift_status": f.charge_shift_status,
             }
             if r.selection is not None and r.selection.best is not None:
                 best = r.selection.best

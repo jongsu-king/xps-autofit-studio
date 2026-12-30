@@ -233,6 +233,61 @@ def test_withheld_fit_is_shown_and_survives_a_session(app, data_dir, tmp_path):
         app.processEvents()
 
 
+def test_charge_alignment_on_a_withheld_reference(app, data_dir, tmp_path, monkeypatch):
+    """ALIGN still shifts the file, says that the reference is withheld, and the mark
+    stays in the record until the file is aligned on a position with a standard error."""
+    from tests.test_withheld import narrow_recipe
+    from xps_autofit.automation.model_selection import select_model
+    from xps_autofit.core.preprocessing import CHARGE_WITHHELD, withheld_charge
+    from xps_autofit.export import report
+
+    def fit(win, key, recipe):
+        spectrum = win.session.items[key].spectrum
+        sel = select_model(spectrum, recipe.region("C 1s"), fixed_n=4, n_starts=1)
+        win.session.set_selection(key, sel)
+        win.select_key(key)
+        app.processEvents()
+
+    win = _window(app)
+    monkeypatch.setattr(win, "fit_all", lambda keys: len(keys))  # refits are tested elsewhere
+    try:
+        keys = win.load_files([str(data_dir / "p3ht_aged_multi.vms")])
+        key = next(k for k in keys if "C 1s" in win.session.items[k].display_name)
+        fit(win, key, narrow_recipe())
+        assert win.align_charge(284.7, "C-C/C-H")
+        assert f"charge correction {CHARGE_WITHHELD}" in win.log_panel.toPlainText()
+        for k in keys:  # every spectrum of the file carries the mark
+            assert withheld_charge(win.session.items[k].spectrum.history)
+        path = save_session(tmp_path / "aligned", win.session)
+    finally:
+        dispose_window(win)
+        app.processEvents()
+
+    win = _window(app)
+    monkeypatch.setattr(win, "fit_all", lambda keys: len(keys))
+    notes = []
+    monkeypatch.setattr(
+        report, "write_report", lambda *args, **kwargs: notes.append(kwargs["charge_note"])
+    )
+    try:
+        restore_session(path, win.session)
+        history = win.session.items[key].spectrum.history
+        assert withheld_charge(history), "the mark survives saving and reopening"
+        fit(win, key, load_recipe("p3ht"))
+        win.export_report(tmp_path / "a.pdf")
+        # aligning again on a normal fit removes it, even when hardly anything moves
+        center = win.session.state(key).result.majors()[0].center
+        assert win.align_charge(center, "C-C/C-H")
+        assert withheld_charge(win.session.items[key].spectrum.history) is None
+        fit(win, key, load_recipe("p3ht"))
+        win.export_report(tmp_path / "b.pdf")
+        assert notes[0].endswith(CHARGE_WITHHELD) and notes[1] == ""
+        assert not win.align_charge(center, "C-C/C-H"), "nothing left to do"
+    finally:
+        dispose_window(win)
+        app.processEvents()
+
+
 def test_model_preview_marks_candidates_without_errors(app, data_dir):
     """A row of the Models tab that has no standard errors is not shown as converged."""
     from tests.test_withheld import narrow_recipe

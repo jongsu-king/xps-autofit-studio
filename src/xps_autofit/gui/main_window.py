@@ -55,7 +55,12 @@ from ..core.fitting import (
     fit_peaks,
     specs_from_result,
 )
-from ..core.preprocessing import C1S_REFERENCE_WARNING
+from ..core.preprocessing import (
+    C1S_REFERENCE_WARNING,
+    CHARGE_WITHHELD,
+    charge_reason,
+    withheld_charge,
+)
 from ..core.quantification import WITHHELD, QuantCorrection
 from ..core.region import CandidateLine
 from ..core.uncertainty import BootstrapResult, bootstrap
@@ -1496,15 +1501,22 @@ class MainWindow(QMainWindow):
             return False
         label = comp.label
         delta = float(reference - comp.center)
-        if abs(delta) < 0.005:  # below any energy step: nothing worth refitting
+        held = comp.center_err is None
+        lifts_mark = not held and withheld_charge(item.spectrum.history) is not None
+        if abs(delta) < 0.005 and not lifts_mark:  # below any energy step: no refit needed
             self.log(f"{label} already at {reference:.2f} eV; nothing to align")
             return False
-        reason = f"charge correction: {label} {comp.center:.3f} -> {reference:.3f} eV"
+        reason = charge_reason(label, comp.center, reference, held)
         refit = self.session.shift_file(key, delta, reason)
         self.log(
             f"charge alignment {delta:+.3f} eV applied to {len(self.session.siblings(key))} "
             f"spectrum/spectra of {item.path.name} ({reason})"
         )
+        if held:
+            self.log(
+                f"charge correction {CHARGE_WITHHELD}, and every binding energy of this file "
+                "depends on it"
+            )
         if abs(reference - 284.8) < 0.05 or label.lower().startswith("c 1s"):
             self.log(C1S_REFERENCE_WARNING)
         self.select_key(key)
@@ -2687,6 +2699,7 @@ class MainWindow(QMainWindow):
             valence_bands=bands,
             ups=ups,
             reels=reels,
+            charge_note=withheld_charge(item.spectrum.history) or "",
         )
         self.settings_store.setValue("export_dir", str(p.parent))
         extra = f", {len(bands)} valence band(s)" if bands else ""

@@ -112,7 +112,10 @@ AMBIGUOUS / WITHHELD / NEEDS REVIEW / FAILED / MANUAL FIT).
     recipe's reference component, else the largest line - sits at that energy. The
     shift is written to each spectrum's history (`charge correction: ...`) and so
     to the project files, the regions that had a fit are refitted, and the
-    adventitious-carbon caveat is logged.
+    adventitious-carbon caveat is logged. If the component's position has no standard
+    error the shift is applied all the same, but the log, the history, the session file
+    and the PDF report call it withheld until the file is aligned on a position that has
+    one.
 11. **Undo / Redo** (Ctrl+Z / Ctrl+Shift+Z, *Edit* menu) step through the manual
     edits of the displayed spectrum: drags, typed values, added or removed
     components and renames. A new AUTO FIT starts a new history.
