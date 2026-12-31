@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import __version__
-from ..automation.model_selection import Candidate, SelectionResult
+from ..automation.model_selection import Candidate, SelectionResult, withhold
 from ..core.preprocessing import estimate_noise, marked_charge
 from ..core.region import RegionSpec
 from ..export.project import load_project, project_dict, refit_from_project, save_project
@@ -106,6 +106,9 @@ def _selection_from_project(
     project: dict[str, Any], status: str, notes: list[str]
 ) -> SelectionResult:
     spectrum, fit = refit_from_project(project)
+    # files written before ``withheld`` existed call such a fit ok or manual
+    status, held = withhold(fit, status)
+    notes = [n for n in held if n not in notes] + notes
     sel_d = project["selection"]
     region = RegionSpec.from_dict(sel_d["region"])
     criterion = region.criterion
@@ -130,7 +133,7 @@ def _selection_from_project(
         best=cand,
         status=status,
         seed=int(sel_d.get("seed", 0)),
-        notes=list(notes) + ["restored from a session file (candidate models not stored)"],
+        notes=notes + ["restored from a session file (candidate models not stored)"],
     )
 
 
@@ -211,8 +214,6 @@ def restore_session(
             report.messages.append(f"{item.display_name}: fit not restored ({exc})")
             continue
         session.set_selection(key, selection)
-        st = session.state(key)
-        st.status = str(result.get("status", selection.status))
         report.restored.append(key)
     if log is not None:
         for m in report.messages:

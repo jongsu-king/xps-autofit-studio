@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from PySide6.QtCore import QItemSelectionModel, Qt, QTimer, Signal
@@ -974,8 +975,9 @@ class DiagnosticsPanel(QPlainTextEdit):
         selection: SelectionResult | None = None,
         status: str = "",
         boot: BootstrapResult | None = None,
+        notes: Sequence[str] | None = None,
     ) -> None:
-        self.setPlainText(diagnostics_text(result, selection, status, boot))
+        self.setPlainText(diagnostics_text(result, selection, status, boot, notes))
 
 
 def diagnostics_text(
@@ -983,7 +985,9 @@ def diagnostics_text(
     selection: SelectionResult | None,
     status: str = "",
     boot: BootstrapResult | None = None,
+    notes: Sequence[str] | None = None,
 ) -> str:
+    """``notes`` replaces the notes of ``selection`` (a manual refit has its own)."""
     if result is None:
         return "No fit yet.  Select a spectrum and run AUTO FIT."
     s = result.stats
@@ -1056,9 +1060,11 @@ def diagnostics_text(
     if warnings:
         lines.append("WARNINGS")
         lines.extend(f"  - {w}" for w in dict.fromkeys(warnings))
-    if selection is not None and selection.notes:
+    if notes is None and selection is not None:
+        notes = selection.notes
+    if notes:
         lines.append("NOTES")
-        lines.extend(f"  - {n}" for n in selection.notes[:8])
+        lines.extend(f"  - {n}" for n in notes[:8])
     if boot is not None:
         lines.append(
             f"BOOTSTRAP   {boot.n_succeeded}/{boot.n_requested} replicates ({boot.mode}); "

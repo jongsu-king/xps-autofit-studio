@@ -147,7 +147,11 @@ def test_undo_redo_of_manual_edits(window, app, data_dir):
     assert not window.undo()
     window.add_component()
     app.processEvents()
-    assert len(window.session.results[key].result.majors()) == 3
+    added = window.session.results[key]
+    assert len(added.result.majors()) == 3
+    # a third component that the data do not support can leave the fit without errors
+    status = "withheld" if added.result.areas_without_errors() else "manual"
+    assert added.status == status
     assert window.rename_component("sulfonate/sulfate", "sulfate")
     assert window.undo()
     assert [c.label for c in window.session.results[key].result.majors()][1] == "sulfonate/sulfate"
@@ -157,7 +161,7 @@ def test_undo_redo_of_manual_edits(window, app, data_dir):
     assert window.components.rowCount() == 4
     assert window.redo()
     assert len(window.session.results[key].result.majors()) == 3
-    assert window.session.results[key].status == "manual"
+    assert window.session.results[key].status == status
     assert window.redo() and window.session.results[key].result.majors()[1].label == "sulfate"
     assert not window.redo()
     assert window.act_undo in window._job_actions()

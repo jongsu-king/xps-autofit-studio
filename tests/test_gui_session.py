@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from tests.qt_helpers import dispose_window  # noqa: E402
 from xps_autofit.gui.main_window import MainWindow  # noqa: E402
+from xps_autofit.gui.session import Session  # noqa: E402
 from xps_autofit.gui.session_file import SESSION_FORMAT, restore_session, save_session  # noqa: E402
 from xps_autofit.gui.theme import apply_theme  # noqa: E402
 from xps_autofit.recipes import load_recipe  # noqa: E402
@@ -211,12 +212,12 @@ def test_withheld_fit_is_shown_and_survives_a_session(app, data_dir, tmp_path):
         assert "1 of these withheld" in win.log_panel.toPlainText()
         dialog.close()
         dialog.deleteLater()
-        # a manual refit keeps its own status but does not hide the missing errors here
+        # a manual refit does not hide the missing errors
         win.session.set_manual(key, win.session.state(key).result, [])
         app.processEvents()
-        assert win.session.state(key).status == "manual"
+        assert win.session.state(key).status == "withheld"
         assert win.session.composition(key).status == "WITHHELD"
-        assert win.session.undo(key) and win.session.state(key).status == "withheld"
+        assert win.session.undo(key)
         path = save_session(tmp_path / "held", win.session)
     finally:
         dispose_window(win)
@@ -231,6 +232,76 @@ def test_withheld_fit_is_shown_and_survives_a_session(app, data_dir, tmp_path):
     finally:
         dispose_window(win2)
         app.processEvents()
+
+
+def test_manual_refit_without_errors_is_withheld(app, data_dir, tmp_path):
+    """A manual refit that ends on its limits is WITHHELD everywhere; fixing the widths
+    gives standard errors and the MANUAL FIT label back."""
+    from tests.test_withheld import narrow_recipe
+    from xps_autofit.automation.model_selection import select_model
+
+    win = _window(app)
+    try:
+        keys = win.load_files([str(data_dir / "p3ht_aged_multi.vms")])
+        key = next(k for k in keys if "C 1s" in win.session.items[k].display_name)
+        win.select_key(key)
+        spec = win.session.items[key].spectrum
+        region = narrow_recipe().region("C 1s")
+        win.session.set_selection(key, select_model(spec, region, fixed_n=4, n_starts=1))
+        assert win.refit()
+        app.processEvents()
+        state = win.session.state(key)
+        assert state.manual is not None and state.status == "withheld"
+        assert win.lamp.label.text() == "WITHHELD"
+        assert state.notes[0].startswith("withheld: no standard error for the area of")
+        assert "manual refit: " in win.log_panel.toPlainText()
+        assert "; withheld: no standard error" in win.log_panel.toPlainText()
+        sel = state.as_selection()
+        assert sel.status == "withheld" and sel.notes[0] == state.notes[0]
+        assert "manual refit after user edits" in sel.notes
+
+        labels = [c.label for c in state.result.majors()]
+        for label in labels:
+            assert win.components.set_lock(label, "vary_width", True)
+            app.processEvents()
+        state = win.session.state(key)
+        assert state.result.areas_without_errors() == [] and state.status == "manual"
+        assert win.lamp.label.text() == "MANUAL FIT"
+        sel = state.as_selection()
+        # the reason for the automatic fit stays on record, but not as one of this result
+        assert not any(n.startswith("withheld") for n in sel.notes)
+        assert any(n.startswith("before the edits: withheld") for n in sel.notes)
+        assert "before the edits: withheld" in win.diagnostics.toPlainText()
+        assert all(win.session.undo(key) for _ in labels)
+        assert win.session.state(key).status == "withheld"
+    finally:
+        dispose_window(win)
+        app.processEvents()
+
+
+@pytest.mark.parametrize("old_status", ["ok", "manual"])
+def test_older_session_with_missing_errors_opens_as_withheld(app, data_dir, tmp_path, old_status):
+    """Files written before ``withheld`` existed call such a fit ok or manual."""
+    from tests.test_withheld import narrow_recipe
+    from xps_autofit.automation.model_selection import select_model
+
+    session = Session()
+    keys = session.load_paths([data_dir / "p3ht_aged_multi.vms"])
+    key = next(k for k in keys if "C 1s" in session.items[k].display_name)
+    region = narrow_recipe().region("C 1s")
+    fit = select_model(session.items[key].spectrum, region, fixed_n=4, n_starts=1)
+    session.set_selection(key, fit)
+    path = save_session(tmp_path / "old", session)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    entry = next(e for e in data["spectra"] if "result" in e)
+    entry["result"].update(status=old_status, notes=["an old note"])
+    path.write_text(json.dumps(data), encoding="utf-8")
+    fresh = Session()
+    restore_session(path, fresh)
+    state = fresh.state(key)
+    assert state.status == "withheld"
+    assert state.notes[0].startswith("withheld: no standard error")
+    assert "an old note" in state.notes
 
 
 def test_charge_alignment_on_a_withheld_reference(app, data_dir, tmp_path, monkeypatch):

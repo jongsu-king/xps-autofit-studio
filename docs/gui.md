@@ -49,7 +49,11 @@ AMBIGUOUS / WITHHELD / NEEDS REVIEW / FAILED / MANUAL FIT).
    dragged* is on), double-click a centre or width cell to type a value, or use
    **+ Component** (placed at the largest residual) and **- Component** (selected
    row). Manual results are labelled MANUAL FIT and keep the automatic candidates
-   for comparison.
+   for comparison. When a manual refit ends without standard errors (a width or
+   centre on its limit) the label is WITHHELD, as for an automatic fit, and the log
+   and the Diagnostics tab name the parameter: fix it, remove the component, or fit again with a wider
+   range in the recipe. Fixing it brings the errors back, but they then hold only
+   for the value you fixed.
    - **Names.** Double-click a component's name in the Components tab (or select
      the row and press Shift+F2, *Analysis > Rename component…*) to call it what
      it is (`C-C`, `C-O`, `S(VI)` …). The minor doublet line, the legend, the

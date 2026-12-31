@@ -539,7 +539,7 @@ def select_model(
         )
 
     best_c, status, why = choose(candidates, region.min_improvement)
-    status, held = withhold(best_c, status)
+    status, held = withhold(best_c.result, status)
     notes = held + notes + why
     bg, noise, detected = per_variant[best_c.variant]
     return SelectionResult(
@@ -547,22 +547,22 @@ def select_model(
     )
 
 
-def withhold(best: Candidate, status: str) -> tuple[str, list[str]]:
-    """``withheld`` and the reason when an area of ``best`` has no standard error.
+def withhold(result: FitResult, status: str) -> tuple[str, list[str]]:
+    """``withheld`` and the reason when an area of ``result`` has no standard error.
 
     Without errors nothing says how far the areas can move, and the 3-sigma area check
     of :func:`check_physical` could not run, so the result must not pass as ``ok`` (nor
-    as ``ambiguous``).  The model and its values stay as they are.  ``needs_review`` is
-    kept: a failed physical check is the more serious finding.
+    as ``ambiguous`` or ``manual``).  The model and its values stay as they are.
+    ``needs_review`` is kept: a failed physical check is the more serious finding.
     """
-    missing = best.result.areas_without_errors()
+    missing = result.areas_without_errors()
     if not missing:
         return status, []
     notes = ["no standard error for the area of " + ", ".join(missing)]
     if status != "needs_review":
         status = "withheld"
         notes[0] = "withheld: " + notes[0]
-    limits = best.result.params_at_limit()
+    limits = result.params_at_limit()
     if limits:
         notes.append("at the limit of the allowed range: " + ", ".join(limits))
     return status, notes

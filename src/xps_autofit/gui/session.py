@@ -10,7 +10,7 @@ from typing import Any
 import numpy as np
 from PySide6.QtCore import QObject, Signal
 
-from ..automation.model_selection import Candidate, SelectionResult
+from ..automation.model_selection import Candidate, SelectionResult, withhold
 from ..core.fitting import FitResult, rename_component
 from ..core.quantification import QuantCorrection, QuantResult, atomic_percent
 from ..core.quantification import atomic_percent_samples as _propagate_samples
@@ -109,9 +109,10 @@ class RegionState:
             detected=sel.detected,
             candidates=sel.candidates + [cand],
             best=cand,
-            status="manual",
+            status=self.status,
             seed=sel.seed,
-            notes=sel.notes + ["manual refit after user edits"],
+            notes=[*self.notes, "manual refit after user edits"]
+            + [f"before the edits: {n}" for n in sel.notes],
         )
 
 
@@ -183,8 +184,8 @@ class Session(QObject):
         self._remember(st)
         st.manual = result
         st.bootstrap = None
-        st.status = "manual"
-        st.notes = notes
+        st.status, held = withhold(result, "manual")
+        st.notes = held + notes
         self.resultChanged.emit(key)
 
     def can_undo(self, key: str) -> bool:

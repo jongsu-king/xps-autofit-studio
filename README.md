@@ -136,7 +136,8 @@ of a survey, with confidence, matched and missing lines, and overlaps.
 ### Manual refinement
 
 Drag a centre line, type a value, add or remove a component: the fit is run again and
-the result is labelled MANUAL FIT. The automatic candidates stay available for comparison.
+the result is labelled MANUAL FIT, or WITHHELD when it has no standard errors. The
+automatic candidates stay available for comparison.
 
 ![S 2p region with two doublets after an interactive refit](docs/images/gui_s2p_manual.png)
 

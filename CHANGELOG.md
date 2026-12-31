@@ -153,6 +153,11 @@ All notable changes to this project are documented here. The format follows
   tree and Models preview. The first notes name the components and the parameters at a
   limit. Model choice, values and grades are unchanged. `BatchReport.n_ok` no longer
   counts these results.
+- **Manual refits without standard errors are `withheld` too**, not `manual`: lamp,
+  sample tree, title, log, exports and report. The Diagnostics tab and exported files
+  list the notes of the manual refit first and mark those of the automatic fit with
+  "before the edits". Session files from earlier versions get the status when they
+  are opened.
 - **A composition that uses such an area is `WITHHELD`, not `OK`**, with the region
   named first in the note: summary tables, command line, PDF report, the app's
   Composition tab, and the composition series (status column, axis label, a Status

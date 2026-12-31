@@ -81,7 +81,7 @@ def test_standard_errors_leave_the_status_alone(c1s, c1s_region):
     [("ok", "withheld"), ("ambiguous", "withheld"), ("needs_review", "needs_review")],
 )
 def test_which_statuses_are_replaced(held, before, after):
-    status, notes = withhold(held.best, before)
+    status, notes = withhold(held.best.result, before)
     assert status == after
     assert "no standard error for the area of" in notes[0]
     assert notes[0].startswith("withheld") == (after == "withheld")
@@ -93,7 +93,7 @@ def test_one_missing_area_error_is_enough(c1s, c1s_region):
     partial = replace(best.result, components=[replace(first, area_err=None), *others])
     cand = Candidate(4, partial, [], [], "aicc", best.criterion_value)
     assert partial.areas_without_errors() == [first.label]
-    assert withhold(cand, "ok")[0] == "withheld"
+    assert withhold(cand.result, "ok")[0] == "withheld"
 
 
 def test_failed_physics_stays_needs_review(c1s, monkeypatch):

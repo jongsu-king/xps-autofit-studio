@@ -1704,6 +1704,7 @@ class MainWindow(QMainWindow):
             )
             notes = [v.message for v in violations + warnings]
             self.session.set_manual(key, result, notes)
+            notes = self.session.state(key).notes  # with the reason when it is withheld
             st = result.stats
             self.log(
                 f"manual refit: reduced chi-sq {st.redchi:.3g}, AICc {st.aicc:.1f}"
@@ -1925,7 +1926,7 @@ class MainWindow(QMainWindow):
         self.components.show_result(
             cand.result, region.element if region else None, region.line if region else None
         )
-        status, _reason = withhold(cand, "ok" if cand.physical_ok else "needs_review")
+        status, _reason = withhold(cand.result, "ok" if cand.physical_ok else "needs_review")
         self.diagnostics.display(cand.result, state.selection, status)
 
     # ------------------------------------------------------------- identification
@@ -2457,7 +2458,9 @@ class MainWindow(QMainWindow):
             result, region.element if region else None, region.line if region else None
         )
         self.models.show_selection(sel)
-        self.diagnostics.display(result, sel, state.status, state.bootstrap)
+        shown = state.as_selection()
+        notes = shown.notes if shown is not None else state.notes
+        self.diagnostics.display(result, sel, state.status, state.bootstrap, notes)
         self._refresh_composition()
         self.lamp.set_state(state.status)
 
